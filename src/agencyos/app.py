@@ -1,0 +1,577 @@
+"""AgencyOS FastAPI application."""
+
+from __future__ import annotations
+
+import os
+import re
+import smtplib
+from datetime import UTC, datetime, timedelta
+from email.message import EmailMessage
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlparse
+
+import httpx
+from fastapi import Depends, FastAPI, HTTPException, Request, status
+from fastapi.responses import HTMLResponse, Response
+from fastapi.security import HTTPBasic, HTTPBasicCredentials
+from pydantic import BaseModel, Field
+
+from agencyos.scoring import score_lead
+from agencyos.store import Database, log_activity, utc_now
+
+app = FastAPI(
+    title="AgencyOS",
+    version="1.0.0",
+    description="Open-source software agency CRM, prospecting and delivery workspace.",
+)
+basic_auth = HTTPBasic(auto_error=False)
+
+
+def runtime_value(name: str, default: str = "") -> str:
+    """Read Cloudflare Worker secrets/bindings or fall back to local process env."""
+    try:
+        from workers import env as worker_env  # type: ignore[import-not-found]
+
+        value = getattr(worker_env, name, None)
+        if value is not None:
+            return str(value)
+    except (ImportError, AttributeError, RuntimeError):
+        pass
+    return os.getenv(name, default)
+
+
+def database() -> Database:
+    return Database()
+
+
+def require_auth(credentials: HTTPBasicCredentials | None = Depends(basic_auth)) -> str:
+    import secrets
+
+    expected_user = runtime_value("AGENCYOS_USERNAME", "admin")
+    expected_password = runtime_value("AGENCYOS_PASSWORD")
+    if not expected_password:
+        raise HTTPException(status_code=503, detail="Admin password is not configured.")
+    if credentials is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication required.",
+            headers={"WWW-Authenticate": "Basic"},
+        )
+    valid_user = secrets.compare_digest(credentials.username, expected_user)
+    valid_password = secrets.compare_digest(credentials.password, expected_password)
+    if not (valid_user and valid_password):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid credentials.",
+            headers={"WWW-Authenticate": "Basic"},
+        )
+    return credentials.username
+
+
+class LeadCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=180)
+    company: str | None = Field(default=None, max_length=180)
+    website: str | None = Field(default=None, max_length=500)
+    email: str | None = Field(default=None, max_length=254)
+    phone: str | None = Field(default=None, max_length=80)
+    address: str | None = Field(default=None, max_length=300)
+    city: str | None = Field(default=None, max_length=120)
+    country: str | None = Field(default=None, max_length=120)
+    category: str | None = Field(default=None, max_length=120)
+    notes: str | None = Field(default=None, max_length=4000)
+
+
+class DiscoveryRequest(BaseModel):
+    city: str = Field(min_length=2, max_length=120)
+    country: str = Field(min_length=2, max_length=120)
+    category: str = Field(default="business", max_length=80)
+    max_results: int = Field(default=25, ge=1, le=50)
+
+
+class ClientCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=180)
+    company: str | None = None
+    email: str | None = None
+    phone: str | None = None
+    status: str = "prospect"
+    notes: str | None = None
+
+
+class ProjectCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=180)
+    client_id: str | None = None
+    description: str | None = None
+    status: str = "discovery"
+    due_date: str | None = None
+
+
+class ProposalCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=180)
+    client_id: str | None = None
+    amount_cents: int = Field(default=0, ge=0)
+    currency: str = Field(default="USD", min_length=3, max_length=3)
+    scope: str = Field(default="", max_length=12000)
+    content: str = Field(default="", max_length=20000)
+
+
+class SRSRequest(BaseModel):
+    project_name: str = Field(min_length=1, max_length=180)
+    problem: str = Field(min_length=10, max_length=5000)
+    users: list[str] = Field(default_factory=list, max_length=30)
+    features: list[str] = Field(min_length=1, max_length=60)
+    constraints: list[str] = Field(default_factory=list, max_length=40)
+    integrations: list[str] = Field(default_factory=list, max_length=30)
+
+
+class TicketCreate(BaseModel):
+    client_id: str | None = None
+    title: str = Field(min_length=1, max_length=180)
+    body: str = Field(default="", max_length=10000)
+    priority: str = "normal"
+
+
+async def discover_businesses(payload: DiscoveryRequest) -> list[dict[str, Any]]:
+    """Find public business listings in an OSM city bounding box."""
+    user_agent = runtime_value("AGENCYOS_USER_AGENT", "AgencyOS/1.0 (self-hosted agency CRM)")
+    async with httpx.AsyncClient(timeout=20, headers={"User-Agent": user_agent}) as client:
+        geo = await client.get(
+            "https://nominatim.openstreetmap.org/search",
+            params={"q": f"{payload.city}, {payload.country}", "format": "json", "limit": "1"},
+        )
+        geo.raise_for_status()
+        places = geo.json()
+        if not places:
+            raise HTTPException(status_code=404, detail="Could not find that city or region.")
+        south, north, west, east = [float(value) for value in places[0]["boundingbox"]]
+        category = payload.category.lower()
+        allowed_tags = {
+            "business": ["shop", "office", "craft", "amenity"],
+            "retail": ["shop"],
+            "professional": ["office"],
+            "hospitality": ["tourism", "amenity"],
+            "restaurant": ["amenity"],
+            "health": ["healthcare"],
+        }
+        tags = allowed_tags.get(category, ["shop", "office", "craft"])
+        selectors: list[str] = []
+        for key in tags:
+            if key == "amenity" and category == "business":
+                values = ["restaurant", "cafe", "bank", "pharmacy", "clinic"]
+                for value in values:
+                    selectors.append(
+                        f'node["amenity"="{value}"]({south},{west},{north},{east});'
+                        f'way["amenity"="{value}"]({south},{west},{north},{east});'
+                    )
+            else:
+                selectors.append(
+                    f'node["{key}"]({south},{west},{north},{east});'
+                    f'way["{key}"]({south},{west},{north},{east});'
+                )
+        query = (
+            "[out:json][timeout:20];("
+            + "".join(selectors)
+            + ");out center tags "
+            + str(payload.max_results)
+            + ";"
+        )
+        response = await client.post(
+            "https://overpass-api.de/api/interpreter",
+            content=query,
+            headers={"Content-Type": "text/plain"},
+        )
+        response.raise_for_status()
+        elements = response.json().get("elements", [])
+
+    leads: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for element in elements:
+        tags_data = element.get("tags") or {}
+        name = tags_data.get("name")
+        if not name:
+            continue
+        dedupe = re.sub(r"\W+", "", name.lower())
+        if dedupe in seen:
+            continue
+        seen.add(dedupe)
+        website = tags_data.get("website") or tags_data.get("contact:website")
+        leads.append({
+            "name": name,
+            "company": name,
+            "website": website,
+            "website_status": "UNKNOWN" if website else "NO_WEBSITE",
+            "email": tags_data.get("email") or tags_data.get("contact:email"),
+            "phone": tags_data.get("phone") or tags_data.get("contact:phone"),
+            "address": ", ".join(filter(None, [
+                tags_data.get("addr:housenumber"),
+                tags_data.get("addr:street"),
+                tags_data.get("addr:suburb"),
+            ])),
+            "city": tags_data.get("addr:city") or payload.city,
+            "country": payload.country,
+            "category": (
+                tags_data.get("shop")
+                or tags_data.get("office")
+                or tags_data.get("amenity")
+                or tags_data.get("craft")
+                or category
+            ),
+            "source": "openstreetmap",
+            "notes": "Discovered from OpenStreetMap. Verify details and contact permissions before outreach.",
+        })
+        if len(leads) >= payload.max_results:
+            break
+    return leads
+
+
+async def research_website(website: str | None) -> str:
+    if not website or not website.strip():
+        return "NO_WEBSITE"
+    target = website.strip()
+    if not urlparse(target).scheme:
+        target = "https://" + target
+    try:
+        async with httpx.AsyncClient(
+            timeout=8.0,
+            follow_redirects=True,
+            headers={"User-Agent": runtime_value("AGENCYOS_USER_AGENT", "AgencyOS/1.0")},
+        ) as client:
+            response = await client.get(target)
+        if response.status_code >= 400:
+            return "BROKEN"
+        content = response.text[:150_000].lower()
+        if len(content.strip()) < 250 or any(marker in content for marker in (
+            "domain for sale",
+            "website coming soon",
+            "under construction",
+            "index of /",
+        )):
+            return "WEAK"
+        return "OK"
+    except (httpx.HTTPError, ValueError):
+        return "BROKEN"
+
+
+def outreach_copy(lead: dict[str, Any]) -> tuple[str, str]:
+    name = lead.get("name") or "there"
+    company = lead.get("company") or name
+    website_status = lead.get("website_status", "UNKNOWN")
+    subjects = {
+        "NO_WEBSITE": f"A website idea for {company}",
+        "BROKEN": f"Quick note about {company}'s website",
+        "WEAK": f"A few ideas for improving {company}'s website",
+        "OK": f"An idea for {company}",
+    }
+    observation = {
+        "NO_WEBSITE": "I couldn't find a website for your business",
+        "BROKEN": "I had trouble reaching the website listed for your business",
+        "WEAK": "I noticed a few opportunities to make the website clearer and easier to use",
+        "OK": "I took a look at your online presence",
+    }.get(website_status, "I was looking at businesses in your area")
+    body = (
+        f"Hi {name},\n\n"
+        f"{observation}. I work with businesses on practical software and web improvements. "
+        "I have a couple of ideas that could help make it easier for prospective customers to "
+        "understand your services and get in touch.\n\n"
+        "Would it be useful if I sent over a short, no-obligation outline tailored to your business?\n\n"
+        "Best,\n[Your name]\n[Agency name]\n\n"
+        "Please reply if you would prefer not to receive further messages."
+    )
+    return subjects.get(website_status, f"A quick idea for {company}"), body
+
+
+def generate_srs(payload: SRSRequest) -> str:
+    def bullets(items: list[str]) -> str:
+        return "\n".join(f"- {item}" for item in items) if items else "- To be confirmed"
+
+    functional = "\n".join(
+        f"### FR-{index:03d}: {feature}\nThe system shall support {feature.rstrip('.')}."
+        for index, feature in enumerate(payload.features, 1)
+    )
+    return f"""# Software Requirements Specification: {payload.project_name}
+
+## 1. Purpose and scope
+
+{payload.problem}
+
+## 2. Intended users
+
+{bullets(payload.users)}
+
+## 3. Functional requirements
+
+{functional}
+
+## 4. External integrations
+
+{bullets(payload.integrations)}
+
+## 5. Constraints and assumptions
+
+{bullets(payload.constraints)}
+
+## 6. Non-functional requirements
+
+- Security: authenticate users and apply least-privilege access controls.
+- Privacy: collect only information necessary for the stated purpose.
+- Reliability: validate inputs and return actionable errors.
+- Accessibility: support keyboard navigation and responsive layouts.
+- Maintainability: document interfaces and automate tests.
+
+## 7. Acceptance criteria
+
+- Each functional requirement can be demonstrated and tested.
+- Validation, authorization and error states are covered.
+- Stakeholders review and approve this specification before implementation.
+
+## 8. Open questions
+
+- What are the launch date, budget and delivery milestones?
+- Which user roles and permission levels are required?
+- What are the retention, backup and data residency requirements?
+"""
+
+
+@app.get("/health")
+def health() -> dict[str, str]:
+    return {"status": "ok", "service": "agencyos", "version": "1.0.0"}
+
+
+@app.get("/", response_class=HTMLResponse)
+def dashboard_page(_: str = Depends(require_auth)) -> HTMLResponse:
+    page = Path(__file__).parent / "static" / "index.html"
+    return HTMLResponse(page.read_text(encoding="utf-8"))
+
+
+@app.get("/static/styles.css")
+def stylesheet(_: str = Depends(require_auth)) -> Response:
+    css = Path(__file__).parent / "static" / "styles.css"
+    return Response(css.read_text(encoding="utf-8"), media_type="text/css")
+
+
+@app.get("/api/dashboard")
+def dashboard(_: str = Depends(require_auth), db: Database = Depends(database)):
+    leads = db.list("leads")
+    outreach = db.list("outreach_messages")
+    return {
+        "leads": db.count("leads"),
+        "hot_leads": sum(1 for lead in leads if lead.get("temperature") == "HOT"),
+        "clients": db.count("clients"),
+        "projects": db.count("projects"),
+        "proposals": db.count("proposals"),
+        "pending_outreach": sum(1 for message in outreach if message.get("status") == "pending_review"),
+    }
+
+
+@app.get("/api/leads")
+def list_leads(limit: int = 100, _: str = Depends(require_auth), db: Database = Depends(database)):
+    return db.list("leads", limit=limit)
+
+
+@app.post("/api/leads", status_code=201)
+def create_lead(payload: LeadCreate, _: str = Depends(require_auth), db: Database = Depends(database)):
+    lead = payload.model_dump()
+    lead["website_status"] = "UNKNOWN" if lead.get("website") else "NO_WEBSITE"
+    score, temperature, signals = score_lead(lead)
+    lead.update({"source": "manual", "score": score, "temperature": temperature, "signals": signals})
+    saved = db.insert("leads", lead)
+    log_activity(db, "lead_created", f"Added lead: {saved['name']}", saved["id"])
+    return saved
+
+
+@app.post("/api/leads/discover", status_code=201)
+async def discover_leads(
+    payload: DiscoveryRequest, _: str = Depends(require_auth), db: Database = Depends(database)
+):
+    try:
+        prospects = await discover_businesses(payload)
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail="OpenStreetMap discovery is temporarily unavailable.") from exc
+    saved = []
+    for prospect in prospects:
+        score, temperature, signals = score_lead(prospect)
+        prospect.update({"score": score, "temperature": temperature, "signals": signals})
+        saved.append(db.insert("leads", prospect))
+    log_activity(db, "leads_discovered", f"Imported {len(saved)} OSM prospects for {payload.city}.")
+    return {"count": len(saved), "leads": saved}
+
+
+@app.post("/api/leads/{lead_id}/research")
+async def research_lead(
+    lead_id: str, _: str = Depends(require_auth), db: Database = Depends(database)
+):
+    lead = db.get("leads", lead_id)
+    if not lead:
+        raise HTTPException(status_code=404, detail="Lead not found.")
+    website_status = await research_website(lead.get("website"))
+    lead["website_status"] = website_status
+    score, temperature, signals = score_lead(lead)
+    updated = db.update("leads", lead_id, {
+        "website_status": website_status,
+        "score": score,
+        "temperature": temperature,
+        "signals": signals,
+    })
+    log_activity(db, "lead_researched", f"Researched {lead['name']}: {website_status}", lead_id)
+    return updated
+
+
+@app.post("/api/outreach/drafts", status_code=201)
+def create_outreach_draft(
+    lead_id: str, _: str = Depends(require_auth), db: Database = Depends(database)
+):
+    lead = db.get("leads", lead_id)
+    if not lead:
+        raise HTTPException(status_code=404, detail="Lead not found.")
+    subject, body = outreach_copy(lead)
+    message = db.insert("outreach_messages", {
+        "lead_id": lead_id,
+        "channel": "email",
+        "recipient": lead.get("email"),
+        "subject": subject,
+        "body": body,
+        "status": "pending_review",
+        "scheduled_for": (datetime.now(UTC) + timedelta(days=3)).isoformat(),
+    })
+    log_activity(db, "outreach_drafted", f"Created an unsent outreach draft for {lead['name']}.",
+                 message["id"])
+    return message
+
+
+@app.get("/api/outreach")
+def list_outreach(_: str = Depends(require_auth), db: Database = Depends(database)):
+    return db.list("outreach_messages")
+
+
+@app.post("/api/outreach/{message_id}/approve")
+def approve_outreach(message_id: str, _: str = Depends(require_auth),
+                     db: Database = Depends(database)):
+    message = db.get("outreach_messages", message_id)
+    if not message:
+        raise HTTPException(status_code=404, detail="Outreach message not found.")
+    if message["status"] != "pending_review":
+        raise HTTPException(status_code=409, detail="Only drafts awaiting review can be approved.")
+    updated = db.update("outreach_messages", message_id, {"status": "approved"})
+    log_activity(db, "outreach_approved", "Approved an outreach message.", message_id)
+    return updated
+
+
+@app.post("/api/outreach/{message_id}/send")
+async def send_outreach(message_id: str, _: str = Depends(require_auth),
+                        db: Database = Depends(database)):
+    message = db.get("outreach_messages", message_id)
+    if not message:
+        raise HTTPException(status_code=404, detail="Outreach message not found.")
+    if message["status"] != "approved":
+        raise HTTPException(status_code=409, detail="Message must be approved before sending.")
+    if not message.get("recipient"):
+        raise HTTPException(status_code=422, detail="The lead has no email address.")
+
+    api_key = runtime_value("RESEND_API_KEY")
+    if api_key:
+        async with httpx.AsyncClient(timeout=20) as client:
+            response = await client.post(
+                "https://api.resend.com/emails",
+                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                json={
+                    "from": runtime_value("EMAIL_FROM", "AgencyOS <onboarding@resend.dev>"),
+                    "to": [message["recipient"]],
+                    "subject": message["subject"],
+                    "text": message["body"],
+                },
+            )
+        if response.status_code >= 400:
+            raise HTTPException(status_code=502, detail="Email provider rejected the message.")
+    else:
+        host = runtime_value("SMTP_HOST")
+        if not host:
+            raise HTTPException(status_code=503, detail="Configure Resend or SMTP before sending.")
+        if runtime_value("CLOUDFLARE_WORKER", "").lower() == "true":
+            raise HTTPException(status_code=503, detail="Use the Resend HTTP API on Cloudflare Workers.")
+        email = EmailMessage()
+        email["From"] = runtime_value("EMAIL_FROM", "")
+        email["To"] = message["recipient"]
+        email["Subject"] = message["subject"]
+        email.set_content(message["body"])
+        port = int(runtime_value("SMTP_PORT", "587"))
+        with smtplib.SMTP(host, port, timeout=15) as smtp:
+            if runtime_value("SMTP_USE_TLS", "true").lower() == "true":
+                smtp.starttls()
+            username = runtime_value("SMTP_USERNAME")
+            if username:
+                smtp.login(username, runtime_value("SMTP_PASSWORD"))
+            smtp.send_message(email)
+
+    updated = db.update("outreach_messages", message_id, {
+        "status": "sent",
+        "sent_at": utc_now(),
+    })
+    log_activity(db, "outreach_sent", f"Sent approved email to {message['recipient']}.", message_id)
+    return updated
+
+
+@app.get("/api/clients")
+def list_clients(_: str = Depends(require_auth), db: Database = Depends(database)):
+    return db.list("clients")
+
+
+@app.post("/api/clients", status_code=201)
+def create_client(payload: ClientCreate, _: str = Depends(require_auth), db: Database = Depends(database)):
+    saved = db.insert("clients", payload.model_dump())
+    log_activity(db, "client_created", f"Added client: {saved['name']}", saved["id"])
+    return saved
+
+
+@app.get("/api/projects")
+def list_projects(_: str = Depends(require_auth), db: Database = Depends(database)):
+    return db.list("projects")
+
+
+@app.post("/api/projects", status_code=201)
+def create_project(payload: ProjectCreate, _: str = Depends(require_auth), db: Database = Depends(database)):
+    if payload.client_id and not db.get("clients", payload.client_id):
+        raise HTTPException(status_code=404, detail="Client not found.")
+    saved = db.insert("projects", payload.model_dump())
+    log_activity(db, "project_created", f"Created project: {saved['name']}", saved["id"])
+    return saved
+
+
+@app.get("/api/proposals")
+def list_proposals(_: str = Depends(require_auth), db: Database = Depends(database)):
+    return db.list("proposals")
+
+
+@app.post("/api/proposals", status_code=201)
+def create_proposal(payload: ProposalCreate, _: str = Depends(require_auth),
+                    db: Database = Depends(database)):
+    if payload.client_id and not db.get("clients", payload.client_id):
+        raise HTTPException(status_code=404, detail="Client not found.")
+    saved = db.insert("proposals", payload.model_dump())
+    log_activity(db, "proposal_created", f"Created proposal: {saved['title']}", saved["id"])
+    return saved
+
+
+@app.post("/api/srs/generate")
+def srs(payload: SRSRequest, _: str = Depends(require_auth)):
+    filename = re.sub(r"[^a-z0-9]+", "-", payload.project_name.lower()).strip("-") or "project"
+    return {"filename": f"{filename}-srs.md", "markdown": generate_srs(payload)}
+
+
+@app.get("/api/activity")
+def list_activities(_: str = Depends(require_auth), db: Database = Depends(database)):
+    return db.list("activities")
+
+
+@app.get("/api/tickets")
+def list_tickets(_: str = Depends(require_auth), db: Database = Depends(database)):
+    return db.list("support_tickets")
+
+
+@app.post("/api/tickets", status_code=201)
+def create_ticket(payload: TicketCreate, _: str = Depends(require_auth),
+                  db: Database = Depends(database)):
+    if payload.client_id and not db.get("clients", payload.client_id):
+        raise HTTPException(status_code=404, detail="Client not found.")
+    saved = db.insert("support_tickets", payload.model_dump())
+    log_activity(db, "ticket_created", f"Created support ticket: {saved['title']}", saved["id"])
+    return saved
