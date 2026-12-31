@@ -1,0 +1,17 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "agencyos",
+  "main": "src/agencyos/worker.py",
+  "compatibility_date": "2026-12-31",
+  "compatibility_flags": ["python_workers"],
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "invocation_logs": true
+    },
+    "traces": {
+      "enabled": true
+    }
+  }
+}
