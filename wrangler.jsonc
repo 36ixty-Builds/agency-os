@@ -4,6 +4,17 @@
   "main": "src/agencyos/worker.py",
   "compatibility_date": "2026-12-31",
   "compatibility_flags": ["python_workers"],
+  "vars": {
+    "CLOUDFLARE_WORKER": "true"
+  },
+  "secrets": {
+    "required": [
+      "SUPABASE_URL",
+      "SUPABASE_SERVICE_ROLE_KEY",
+      "AGENCYOS_USERNAME",
+      "AGENCYOS_PASSWORD"
+    ]
+  },
   "observability": {
     "enabled": true,
     "logs": {
