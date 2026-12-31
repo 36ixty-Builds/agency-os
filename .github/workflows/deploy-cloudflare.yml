@@ -13,6 +13,10 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
       - name: Install uv
         uses: astral-sh/setup-uv@v6
         with:
@@ -23,9 +27,8 @@ jobs:
           python-version: "3.13"
       - name: Install dependencies
         run: uv sync --all-groups
-      - name: Deploy Python Worker
+      - name: Create temporary Worker secrets file
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           AGENCYOS_USERNAME: ${{ secrets.AGENCYOS_USERNAME }}
@@ -33,9 +36,39 @@ jobs:
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
         run: |
+          python - <<'PY'
+          import json
+          import os
+          import sys
+
+          required = [
+              "SUPABASE_URL",
+              "SUPABASE_SERVICE_ROLE_KEY",
+              "AGENCYOS_USERNAME",
+              "AGENCYOS_PASSWORD",
+          ]
+          missing = [name for name in required if not os.environ.get(name)]
+          if missing:
+              print("Missing required GitHub Actions secrets: " + ", ".join(missing))
+              sys.exit(1)
+
+          payload = {name: os.environ[name] for name in required}
+          for name in ("RESEND_API_KEY", "EMAIL_FROM"):
+              if os.environ.get(name):
+                  payload[name] = os.environ[name]
+
+          with open(".agencyos-secrets.json", "w", encoding="utf-8") as stream:
+              json.dump(payload, stream)
+          PY
+          chmod 600 .agencyos-secrets.json
+      - name: Deploy Python Worker and upload runtime secrets
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
           test -n "$CLOUDFLARE_API_TOKEN"
-          test -n "$SUPABASE_URL"
-          test -n "$SUPABASE_SERVICE_ROLE_KEY"
-          test -n "$AGENCYOS_USERNAME"
-          test -n "$AGENCYOS_PASSWORD"
-          uv run pywrangler deploy
+          test -n "$CLOUDFLARE_ACCOUNT_ID"
+          uv run pywrangler deploy --secrets-file .agencyos-secrets.json
+      - name: Remove temporary secrets file
+        if: always()
+        run: rm -f .agencyos-secrets.json
