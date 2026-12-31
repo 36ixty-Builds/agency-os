@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b1220">
+  <title>AgencyOS · Workspace</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="brand"><span class="brand-mark">A</span><span>Agency<span class="muted">OS</span></span></div>
+    <div class="workspace-label">WORKSPACE</div>
+    <nav>
+      <button class="nav-item active" data-view="overview">◫ <span>Overview</span></button>
+      <button class="nav-item" data-view="leads">◎ <span>Leads</span></button>
+      <button class="nav-item" data-view="clients">♙ <span>Clients</span></button>
+      <button class="nav-item" data-view="projects">▤ <span>Projects</span></button>
+      <button class="nav-item" data-view="proposals">◇ <span>Proposals</span></button>
+      <button class="nav-item" data-view="outreach">↗ <span>Outreach review</span></button>
+      <button class="nav-item" data-view="srs">⌘ <span>SRS generator</span></button>
+    </nav>
+    <div class="sidebar-bottom"><span class="status-dot"></span> Local-first workspace</div>
+  </aside>
+  <main class="main">
+    <header class="topbar">
+      <div><div class="eyebrow">AGENCY OPERATIONS</div><h1 id="page-title">Overview</h1></div>
+      <div class="top-actions"><span class="secure-label">● Secure workspace</span><button class="button button-quiet" id="refresh">Refresh ↻</button></div>
+    </header>
+    <section id="view-overview" class="view active">
+      <div class="welcome"><div><div class="eyebrow light">YOUR AGENCY, IN CONTROL</div><h2>Build better client relationships.</h2><p>Find opportunities, move good-fit leads forward and keep delivery visible.</p></div><div class="welcome-orb">A</div></div>
+      <div class="stat-grid" id="stats"></div>
+      <div class="section-head"><div><div class="eyebrow">WORKSPACE</div><h2>Recent activity</h2></div></div>
+      <div class="panel"><div id="activity" class="activity-list empty">Loading activity…</div></div>
+    </section>
+    <section id="view-leads" class="view">
+      <div class="section-head"><div><div class="eyebrow">PIPELINE</div><h2>Prospects</h2><p>Discover and qualify businesses in your target markets.</p></div><button class="button" id="new-lead">＋ Add lead</button></div>
+      <form id="discover-form" class="panel form-row">
+        <div class="form-intro"><strong>Discover businesses</strong><span>OpenStreetMap · local and global regions</span></div>
+        <input name="city" placeholder="City or region" required><input name="country" placeholder="Country" required>
+        <select name="category"><option value="business">All business types</option><option value="retail">Retail</option><option value="professional">Professional services</option><option value="hospitality">Hospitality</option><option value="restaurant">Restaurants</option><option value="health">Health</option></select>
+        <button class="button" type="submit">Find leads</button>
+      </form>
+      <div class="panel table-panel"><div class="table-wrap"><table><thead><tr><th>Business</th><th>Location</th><th>Website</th><th>Score</th><th>Priority</th><th></th></tr></thead><tbody id="leads-body"></tbody></table></div></div>
+    </section>
+    <section id="view-clients" class="view">
+      <div class="section-head"><div><div class="eyebrow">RELATIONSHIPS</div><h2>Clients</h2><p>Keep contacts and account status in one place.</p></div><button class="button" id="new-client">＋ Add client</button></div>
+      <div class="panel table-panel"><div class="table-wrap"><table><thead><tr><th>Name</th><th>Company</th><th>Email</th><th>Status</th></tr></thead><tbody id="clients-body"></tbody></table></div></div>
+    </section>
+    <section id="view-projects" class="view">
+      <div class="section-head"><div><div class="eyebrow">DELIVERY</div><h2>Projects</h2><p>Track active work and upcoming delivery.</p></div><button class="button" id="new-project">＋ New project</button></div>
+      <div class="panel table-panel"><div class="table-wrap"><table><thead><tr><th>Project</th><th>Client ID</th><th>Status</th><th>Due date</th></tr></thead><tbody id="projects-body"></tbody></table></div></div>
+    </section>
+    <section id="view-proposals" class="view">
+      <div class="section-head"><div><div class="eyebrow">COMMERCIAL</div><h2>Proposals</h2><p>Prepare and track client proposals.</p></div><button class="button" id="new-proposal">＋ New proposal</button></div>
+      <div class="panel table-panel"><div class="table-wrap"><table><thead><tr><th>Proposal</th><th>Value</th><th>Status</th><th>Created</th></tr></thead><tbody id="proposals-body"></tbody></table></div></div>
+    </section>
+    <section id="view-outreach" class="view">
+      <div class="section-head"><div><div class="eyebrow">HUMAN APPROVAL</div><h2>Outreach review</h2><p>Nothing is sent until you approve it.</p></div></div>
+      <div id="outreach-list" class="card-grid"></div>
+    </section>
+    <section id="view-srs" class="view">
+      <div class="section-head"><div><div class="eyebrow">DISCOVERY TO DELIVERY</div><h2>SRS generator</h2><p>Turn a structured client brief into a requirements document.</p></div></div>
+      <form id="srs-form" class="panel srs-form">
+        <label>Project name<input name="project_name" required></label>
+        <label>Problem and goals<textarea name="problem" rows="3" required></textarea></label>
+        <label>Target users <input name="users" placeholder="Customers, administrators"></label>
+        <label>Core features<textarea name="features" rows="4" placeholder="One feature per line" required></textarea></label>
+        <label>Integrations<input name="integrations" placeholder="Stripe, Google Calendar"></label>
+        <label>Constraints<textarea name="constraints" rows="2"></textarea></label>
+        <button class="button" type="submit">Generate requirements</button>
+      </form>
+      <pre id="srs-output" class="panel code-output"></pre>
+    </section>
+    <div id="toast" role="status" aria-live="polite"></div>
+  </main>
+  <dialog id="modal"><form method="dialog" class="modal-card" id="modal-form"><div class="modal-head"><h2 id="modal-title">Create record</h2><button class="button button-quiet" value="cancel" aria-label="Close">✕</button></div><div id="modal-fields"></div><div class="modal-actions"><button class="button button-quiet" value="cancel">Cancel</button><button class="button" id="modal-save" value="default">Save</button></div></form></dialog>
+  <script>
+    const $ = (s) => document.querySelector(s);
+    const state = {view:"overview", leads:[], clients:[]};
+    const esc = (v) => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+    async function api(path, options={}) {
+      const response = await fetch(path, {headers:{"Content-Type":"application/json",...(options.headers||{})}, ...options});
+      if (!response.ok) {
+        const detail = await response.json().catch(()=>({}));
+        throw new Error(detail.detail || ("Request failed (" + response.status + ")"));
+      }
+      return response.status === 204 ? null : response.json();
+    }
+    function toast(message) {
+      const node=$("#toast"); node.textContent=message; node.classList.add("show");
+      setTimeout(()=>node.classList.remove("show"),3200);
+    }
+    function money(cents,currency) {
+      try { return new Intl.NumberFormat(undefined,{style:"currency",currency:currency||"USD",maximumFractionDigits:0}).format((cents||0)/100); }
+      catch { return (currency||"USD") + " " + ((cents||0)/100); }
+    }
+    async function load() {
+      try {
+        const data=await api("/api/dashboard");
+        const cards = [
+          ["Total leads",data.leads,"Across your target markets","◎"],
+          ["Hot opportunities",data.hot_leads,"Prioritised for review","↗"],
+          ["Clients",data.clients,"Relationships in progress","♙"],
+          ["Active projects",data.projects,"Delivery workspace","▤"],
+          ["Proposals",data.proposals,"Commercial pipeline","◇"],
+          ["Drafts awaiting review",data.pending_outreach,"No automatic sends","✉"]
+        ];
+        $("#stats").innerHTML=cards.map(c=>'<article class="stat-card"><div class="stat-top"><span>'+c[0]+'</span><b>'+c[3]+'</b></div><strong>'+c[1]+'</strong><small>'+c[2]+'</small></article>').join("");
+        const results=await Promise.all([
+          api("/api/activity"),api("/api/leads"),api("/api/clients"),api("/api/projects"),api("/api/proposals"),api("/api/outreach")
+        ]);
+        const activity=results[0], leads=results[1], clients=results[2], projects=results[3], proposals=results[4], outreach=results[5];
+        $("#activity").innerHTML=activity.length?activity.slice(0,8).map(a=>'<div class="activity-row"><span class="activity-icon">•</span><span>'+esc(a.message)+'</span><time>'+new Date(a.created_at).toLocaleString()+'</time></div>').join(""):"<p>No activity yet. Add a lead to get started.</p>";
+        state.leads=leads; state.clients=clients;
+        $("#leads-body").innerHTML=leads.map(l=>'<tr><td><strong>'+esc(l.name)+'</strong><small>'+esc(l.company||"")+'</small></td><td>'+esc([l.city,l.country].filter(Boolean).join(", "))+'</td><td><span class="tag">'+esc(l.website_status)+'</span></td><td><strong>'+l.score+'</strong><small>/ 100</small></td><td><span class="priority '+String(l.temperature).toLowerCase()+'">'+esc(l.temperature)+'</span></td><td class="row-actions"><button data-research="'+l.id+'">Research</button><button data-draft="'+l.id+'">Draft email</button></td></tr>').join("")||'<tr><td colspan="6" class="empty">No leads yet. Search an area above.</td></tr>';
+        $("#clients-body").innerHTML=clients.map(c=>'<tr><td><strong>'+esc(c.name)+'</strong></td><td>'+esc(c.company)+'</td><td>'+esc(c.email)+'</td><td><span class="tag">'+esc(c.status)+'</span></td></tr>').join("")||'<tr><td colspan="4" class="empty">No clients yet.</td></tr>';
+        $("#projects-body").innerHTML=projects.map(p=>'<tr><td><strong>'+esc(p.name)+'</strong><small>'+esc(p.description)+'</small></td><td>'+esc(p.client_id||"—")+'</td><td><span class="tag">'+esc(p.status)+'</span></td><td>'+esc(p.due_date||"—")+'</td></tr>').join("")||'<tr><td colspan="4" class="empty">No projects yet.</td></tr>';
+        $("#proposals-body").innerHTML=proposals.map(p=>'<tr><td><strong>'+esc(p.title)+'</strong></td><td>'+money(p.amount_cents,p.currency)+'</td><td><span class="tag">'+esc(p.status)+'</span></td><td>'+new Date(p.created_at).toLocaleDateString()+'</td></tr>').join("")||'<tr><td colspan="4" class="empty">No proposals yet.</td></tr>';
+        $("#outreach-list").innerHTML=outreach.map(m=>'<article class="panel outreach-card"><div class="card-top"><span class="tag">'+esc(m.status)+'</span><time>'+new Date(m.created_at).toLocaleDateString()+'</time></div><h3>'+esc(m.subject)+'</h3><p class="recipient">'+esc(m.recipient||"No recipient address")+'</p><pre>'+esc(m.body)+'</pre>'+(m.status==="pending_review"?'<button class="button" data-approve="'+m.id+'">Approve draft</button>':m.status==="approved"?'<button class="button" data-send="'+m.id+'">Send approved email</button>':"")+'</article>').join("")||'<div class="panel empty">No outreach drafts yet. Draft from a lead record.</div>';
+      } catch(e) { toast(e.message); }
+    }
+    function showView(view) {
+      state.view=view;
+      document.querySelectorAll(".view").forEach(x=>x.classList.toggle("active",x.id==="view-"+view));
+      document.querySelectorAll(".nav-item").forEach(x=>x.classList.toggle("active",x.dataset.view===view));
+      const titles={overview:"Overview",leads:"Leads",clients:"Clients",projects:"Projects",proposals:"Proposals",outreach:"Outreach review",srs:"SRS generator"};
+      $("#page-title").textContent=titles[view];
+    }
+    document.querySelectorAll(".nav-item").forEach(b=>b.addEventListener("click",()=>showView(b.dataset.view)));
+    $("#refresh").addEventListener("click",load);
+    $("#discover-form").addEventListener("submit",async e=>{
+      e.preventDefault(); const data=Object.fromEntries(new FormData(e.target));
+      try {
+        const r=await api("/api/leads/discover",{method:"POST",body:JSON.stringify({...data,max_results:25})});
+        toast("Imported "+r.count+" prospects"); e.target.reset(); await load();
+      } catch(err) { toast(err.message); }
+    });
+    document.body.addEventListener("click",async e=>{
+      const b=e.target.closest("button"); if(!b)return;
+      try {
+        if(b.dataset.research){await api("/api/leads/"+b.dataset.research+"/research",{method:"POST"});toast("Website research complete");await load();}
+        if(b.dataset.draft){await api("/api/outreach/drafts?lead_id="+encodeURIComponent(b.dataset.draft),{method:"POST"});toast("Draft created; nothing was sent");await load();showView("outreach");}
+        if(b.dataset.approve){await api("/api/outreach/"+b.dataset.approve+"/approve",{method:"POST"});toast("Draft approved");await load();}
+        if(b.dataset.send){await api("/api/outreach/"+b.dataset.send+"/send",{method:"POST"});toast("Email sent");await load();}
+      } catch(err) { toast(err.message); }
+    });
+    function openModal(title,fields,submit) {
+      $("#modal-title").textContent=title;
+      $("#modal-fields").innerHTML=fields.map(f=>'<label>'+f.label+(f.type==="textarea"?'<textarea name="'+f.name+'" '+(f.required?"required":"")+'></textarea>':'<input name="'+f.name+'" type="'+(f.type||"text")+'" '+(f.required?"required":"")+(f.placeholder?' placeholder="'+esc(f.placeholder)+'"':"")+'></label>')).join("");
+      $("#modal").showModal();
+      $("#modal-save").onclick=async e=>{
+        e.preventDefault(); const data=Object.fromEntries(new FormData($("#modal-form")));
+        try { await submit(data); $("#modal").close(); toast("Saved"); await load(); }
+        catch(err) { toast(err.message); }
+      };
+    }
+    $("#new-lead").onclick=()=>openModal("Add lead",[
+      {name:"name",label:"Contact / business name",required:true},{name:"company",label:"Company"},
+      {name:"website",label:"Website"},{name:"email",label:"Email"},{name:"phone",label:"Phone"},
+      {name:"city",label:"City"},{name:"country",label:"Country"}
+    ],d=>api("/api/leads",{method:"POST",body:JSON.stringify(d)}));
+    $("#new-client").onclick=()=>openModal("Add client",[
+      {name:"name",label:"Contact name",required:true},{name:"company",label:"Company"},
+      {name:"email",label:"Email"},{name:"phone",label:"Phone"}
+    ],d=>api("/api/clients",{method:"POST",body:JSON.stringify(d)}));
+    $("#new-project").onclick=()=>openModal("New project",[
+      {name:"name",label:"Project name",required:true},{name:"description",label:"Description",type:"textarea"},
+      {name:"status",label:"Status",placeholder:"discovery"},{name:"due_date",label:"Due date",type:"date"}
+    ],d=>api("/api/projects",{method:"POST",body:JSON.stringify(d)}));
+    $("#new-proposal").onclick=()=>openModal("New proposal",[
+      {name:"title",label:"Title",required:true},{name:"amount_cents",label:"Amount in cents",type:"number"},
+      {name:"currency",label:"Currency code",placeholder:"USD"},{name:"scope",label:"Scope",type:"textarea"}
+    ],d=>api("/api/proposals",{method:"POST",body:JSON.stringify({...d,amount_cents:Number(d.amount_cents||0)})}));
+    $("#srs-form").addEventListener("submit",async e=>{
+      e.preventDefault(); const fd=Object.fromEntries(new FormData(e.target));
+      const split=x=>(x||"").split(/\n|,/).map(t=>t.trim()).filter(Boolean);
+      try {
+        const r=await api("/api/srs/generate",{method:"POST",body:JSON.stringify({...fd,users:split(fd.users),features:split(fd.features),integrations:split(fd.integrations),constraints:split(fd.constraints)})});
+        $("#srs-output").textContent=r.markdown; toast("Requirements generated");
+      } catch(err) { toast(err.message); }
+    });
+    load();
+  </script>
+</body>
+</html>
