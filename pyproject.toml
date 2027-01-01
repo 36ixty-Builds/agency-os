@@ -37,7 +37,7 @@ packages = ["src/agencyos"]
 "src/agencyos/static/styles.css" = "agencyos/static/styles.css"
 
 [tool.pytest.ini_options]
-pythonpath = ["src"]
+pythonpath = ["src", "."]
 testpaths = ["tests"]
 addopts = "-ra"
 
