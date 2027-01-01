@@ -648,6 +648,11 @@ dialog::backdrop { background: rgba(13,21,39,.5); backdrop-filter: blur(4px); }
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; transition-duration: .01ms !important; }
 }
 
+
+/* Ticket priorities */
+.priority.high { background: #fff3df; color: #a96b16; }
+.priority.urgent { background: #fff0ef; color: #c45151; }
+.priority.normal { background: #eef3ff; color: #5367bd; }
 </style>
 </head>
 <body>
@@ -783,10 +788,11 @@ dialog::backdrop { background: rgba(13,21,39,.5); backdrop-filter: blur(4px); }
       });
       $("#page-title").textContent=viewTitles[view];
       document.title=viewTitles[view]+" · AgencyOS";
-      if(updateHash && location.hash!=="#"+view) history.replaceState(null,"","#"+view);
+      if(updateHash && location.hash!=="#"+view) history.pushState(null,"","#"+view);
     }
     document.querySelectorAll(".nav-item").forEach(b=>b.addEventListener("click",()=>showView(b.dataset.view)));
     window.addEventListener("hashchange",()=>showView(location.hash.slice(1),false));
+    window.addEventListener("popstate",()=>showView(location.hash.slice(1),false));
     showView(location.hash.slice(1),false);
     $("#refresh").addEventListener("click",load);
     $("#discover-form").addEventListener("submit",async e=>{
