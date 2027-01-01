@@ -55,7 +55,7 @@ async def security_headers(request: Request, call_next):
         response.headers.setdefault(name, value)
     if request.url.scheme == "https" or request.headers.get("x-forwarded-proto", "").lower() == "https":
         response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
-    if request.url.path in {"/", "/health"} or request.url.path.startswith("/api/"):
+    if request.url.path in {"/", "/health", "/privacy"} or request.url.path.startswith("/api/"):
         response.headers["Cache-Control"] = "no-store"
     return response
 basic_auth = HTTPBasic(auto_error=False)
@@ -421,6 +421,13 @@ def generate_srs(payload: SRSRequest) -> str:
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok", "service": "agencyos", "version": "1.0.0"}
+
+
+@app.get("/privacy", response_class=HTMLResponse)
+def privacy_page() -> HTMLResponse:
+    """Serve the public privacy notice linked from the OAuth consent screen."""
+    page = Path(__file__).parent / "static" / "privacy.html"
+    return HTMLResponse(page.read_text(encoding="utf-8"))
 
 
 @app.get("/", response_class=HTMLResponse)

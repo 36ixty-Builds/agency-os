@@ -35,6 +35,7 @@ packages = ["src/agencyos"]
 [tool.hatch.build.targets.wheel.force-include]
 "src/agencyos/static/index.html" = "agencyos/static/index.html"
 "src/agencyos/static/styles.css" = "agencyos/static/styles.css"
+"src/agencyos/static/privacy.html" = "agencyos/static/privacy.html"
 
 [tool.pytest.ini_options]
 pythonpath = ["src", "."]

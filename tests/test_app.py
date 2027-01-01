@@ -35,6 +35,15 @@ def test_health_is_public() -> None:
     assert response.json()["status"] == "ok"
 
 
+def test_privacy_notice_is_public() -> None:
+    with TestClient(app) as client:
+        response = client.get("/privacy")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/html")
+    assert "gmail.send" in response.text
+    assert response.headers["cache-control"] == "no-store"
+
+
 def test_workspace_requires_auth(monkeypatch) -> None:
     monkeypatch.setenv("AGENCYOS_PASSWORD", "test-password")
     monkeypatch.setenv("AGENCYOS_USERNAME", "admin")
