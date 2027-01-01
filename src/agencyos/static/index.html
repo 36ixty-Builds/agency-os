@@ -3,22 +3,23 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#0b1220">
+  <meta name="theme-color" content="#111a31">
+  <meta name="description" content="AgencyOS — your agency operations workspace.">
   <title>AgencyOS · Workspace</title>
   <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body>
   <aside class="sidebar">
-    <div class="brand"><span class="brand-mark">A</span><span>Agency<span class="muted">OS</span></span></div>
+    <div class="brand"><span class="brand-mark" aria-hidden="true">✦</span><span>Agency<span class="brand-accent">OS</span></span></div>
     <div class="workspace-label">WORKSPACE</div>
     <nav>
-      <button class="nav-item active" data-view="overview">◫ <span>Overview</span></button>
-      <button class="nav-item" data-view="leads">◎ <span>Leads</span></button>
-      <button class="nav-item" data-view="clients">♙ <span>Clients</span></button>
-      <button class="nav-item" data-view="projects">▤ <span>Projects</span></button>
-      <button class="nav-item" data-view="proposals">◇ <span>Proposals</span></button>
-      <button class="nav-item" data-view="outreach">↗ <span>Outreach review</span></button>
-      <button class="nav-item" data-view="srs">⌘ <span>SRS generator</span></button>
+      <button class="nav-item active" data-view="overview"><span class="nav-icon" aria-hidden="true">◫</span><span>Overview</span></button>
+      <button class="nav-item" data-view="leads"><span class="nav-icon" aria-hidden="true">◎</span><span>Leads</span></button>
+      <button class="nav-item" data-view="clients"><span class="nav-icon" aria-hidden="true">♙</span><span>Clients</span></button>
+      <button class="nav-item" data-view="projects"><span class="nav-icon" aria-hidden="true">▤</span><span>Projects</span></button>
+      <button class="nav-item" data-view="proposals"><span class="nav-icon" aria-hidden="true">◇</span><span>Proposals</span></button>
+      <button class="nav-item" data-view="outreach"><span class="nav-icon" aria-hidden="true">↗</span><span>Outreach review</span></button>
+      <button class="nav-item" data-view="srs"><span class="nav-icon" aria-hidden="true">⌘</span><span>SRS generator</span></button>
     </nav>
     <div class="sidebar-bottom"><span class="status-dot"></span> Local-first workspace</div>
   </aside>
@@ -28,14 +29,14 @@
       <div class="top-actions"><span class="secure-label">● Secure workspace</span><button class="button button-quiet" id="refresh">Refresh ↻</button></div>
     </header>
     <section id="view-overview" class="view active">
-      <div class="welcome"><div><div class="eyebrow light">YOUR AGENCY, IN CONTROL</div><h2>Build better client relationships.</h2><p>Find opportunities, move good-fit leads forward and keep delivery visible.</p></div><div class="welcome-orb">A</div></div>
+      <div class="welcome"><div><div class="eyebrow light">YOUR AGENCY, IN CONTROL</div><h2>Build better client relationships.</h2><p>Find opportunities, move good-fit leads forward and keep delivery visible.</p></div><div class="welcome-orb" aria-hidden="true"><span>✦</span></div></div>
       <div class="stat-grid" id="stats"></div>
       <div class="section-head"><div><div class="eyebrow">WORKSPACE</div><h2>Recent activity</h2></div></div>
       <div class="panel"><div id="activity" class="activity-list empty">Loading activity…</div></div>
     </section>
     <section id="view-leads" class="view">
       <div class="section-head"><div><div class="eyebrow">PIPELINE</div><h2>Prospects</h2><p>Discover and qualify businesses in your target markets.</p></div><button class="button" id="new-lead">＋ Add lead</button></div>
-      <form id="discover-form" class="panel form-row">
+      <form id="discover-form" class="panel form-row" aria-label="Discover businesses">
         <div class="form-intro"><strong>Discover businesses</strong><span>OpenStreetMap · local and global regions</span></div>
         <input name="city" placeholder="City or region" required><input name="country" placeholder="Country" required>
         <select name="category"><option value="business">All business types</option><option value="retail">Retail</option><option value="professional">Professional services</option><option value="hospitality">Hospitality</option><option value="restaurant">Restaurants</option><option value="health">Health</option></select>
