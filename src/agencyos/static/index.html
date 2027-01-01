@@ -662,6 +662,7 @@ dialog::backdrop { background: rgba(13,21,39,.5); backdrop-filter: blur(4px); }
       <button class="nav-item" data-view="proposals"><span class="nav-icon" aria-hidden="true">◇</span><span>Proposals</span></button>
       <button class="nav-item" data-view="outreach"><span class="nav-icon" aria-hidden="true">↗</span><span>Outreach review</span></button>
       <button class="nav-item" data-view="srs"><span class="nav-icon" aria-hidden="true">⌘</span><span>SRS generator</span></button>
+      <button class="nav-item" data-view="tickets"><span class="nav-icon" aria-hidden="true">☷</span><span>Support tickets</span></button>
     </nav>
     <div class="sidebar-bottom"><span class="status-dot"></span> Local-first workspace</div>
   </aside>
@@ -692,11 +693,11 @@ dialog::backdrop { background: rgba(13,21,39,.5); backdrop-filter: blur(4px); }
     </section>
     <section id="view-projects" class="view">
       <div class="section-head"><div><div class="eyebrow">DELIVERY</div><h2>Projects</h2><p>Track active work and upcoming delivery.</p></div><button class="button" id="new-project">＋ New project</button></div>
-      <div class="panel table-panel"><div class="table-wrap"><table><thead><tr><th>Project</th><th>Client ID</th><th>Status</th><th>Due date</th></tr></thead><tbody id="projects-body"></tbody></table></div></div>
+      <div class="panel table-panel"><div class="table-wrap"><table><thead><tr><th>Project</th><th>Client</th><th>Status</th><th>Due date</th></tr></thead><tbody id="projects-body"></tbody></table></div></div>
     </section>
     <section id="view-proposals" class="view">
       <div class="section-head"><div><div class="eyebrow">COMMERCIAL</div><h2>Proposals</h2><p>Prepare and track client proposals.</p></div><button class="button" id="new-proposal">＋ New proposal</button></div>
-      <div class="panel table-panel"><div class="table-wrap"><table><thead><tr><th>Proposal</th><th>Value</th><th>Status</th><th>Created</th></tr></thead><tbody id="proposals-body"></tbody></table></div></div>
+      <div class="panel table-panel"><div class="table-wrap"><table><thead><tr><th>Proposal</th><th>Client</th><th>Value</th><th>Status</th><th>Created</th></tr></thead><tbody id="proposals-body"></tbody></table></div></div>
     </section>
     <section id="view-outreach" class="view">
       <div class="section-head"><div><div class="eyebrow">HUMAN APPROVAL</div><h2>Outreach review</h2><p>Nothing is sent until you approve it.</p></div></div>
@@ -713,14 +714,19 @@ dialog::backdrop { background: rgba(13,21,39,.5); backdrop-filter: blur(4px); }
         <label>Constraints<textarea name="constraints" rows="2"></textarea></label>
         <button class="button" type="submit">Generate requirements</button>
       </form>
+      <div class="section-head" id="srs-actions" hidden><div><div class="eyebrow">READY TO USE</div><p>Your requirements document is ready.</p></div><button class="button" id="srs-download" type="button">Download Markdown ↓</button></div>
       <pre id="srs-output" class="panel code-output"></pre>
+    </section>
+    <section id="view-tickets" class="view">
+      <div class="section-head"><div><div class="eyebrow">CLIENT SUPPORT</div><h2>Support tickets</h2><p>Record client issues, requests and follow-up work.</p></div><button class="button" id="new-ticket">＋ New ticket</button></div>
+      <div class="panel table-panel"><div class="table-wrap"><table><thead><tr><th>Ticket</th><th>Client</th><th>Priority</th><th>Status</th><th>Created</th></tr></thead><tbody id="tickets-body"></tbody></table></div></div>
     </section>
     <div id="toast" role="status" aria-live="polite"></div>
   </main>
   <dialog id="modal"><form method="dialog" class="modal-card" id="modal-form"><div class="modal-head"><h2 id="modal-title">Create record</h2><button class="button button-quiet" value="cancel" aria-label="Close">✕</button></div><div id="modal-fields"></div><div class="modal-actions"><button class="button button-quiet" value="cancel">Cancel</button><button class="button" id="modal-save" value="default">Save</button></div></form></dialog>
   <script>
     const $ = (s) => document.querySelector(s);
-    const state = {view:"overview", leads:[], clients:[]};
+    const state = {view:"overview", leads:[], clients:[], tickets:[]};
     const esc = (v) => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
     async function api(path, options={}) {
       const response = await fetch(path, {headers:{"Content-Type":"application/json",...(options.headers||{})}, ...options});
@@ -751,26 +757,37 @@ dialog::backdrop { background: rgba(13,21,39,.5); backdrop-filter: blur(4px); }
         ];
         $("#stats").innerHTML=cards.map(c=>'<article class="stat-card"><div class="stat-top"><span>'+c[0]+'</span><b>'+c[3]+'</b></div><strong>'+c[1]+'</strong><small>'+c[2]+'</small></article>').join("");
         const results=await Promise.all([
-          api("/api/activity"),api("/api/leads"),api("/api/clients"),api("/api/projects"),api("/api/proposals"),api("/api/outreach")
+          api("/api/activity"),api("/api/leads"),api("/api/clients"),api("/api/projects"),api("/api/proposals"),api("/api/outreach"),api("/api/tickets")
         ]);
-        const activity=results[0], leads=results[1], clients=results[2], projects=results[3], proposals=results[4], outreach=results[5];
+        const activity=results[0], leads=results[1], clients=results[2], projects=results[3], proposals=results[4], outreach=results[5], tickets=results[6];
         $("#activity").innerHTML=activity.length?activity.slice(0,8).map(a=>'<div class="activity-row"><span class="activity-icon">•</span><span>'+esc(a.message)+'</span><time>'+new Date(a.created_at).toLocaleString()+'</time></div>').join(""):"<p>No activity yet. Add a lead to get started.</p>";
-        state.leads=leads; state.clients=clients;
+        state.leads=leads; state.clients=clients; state.tickets=tickets;
+        const clientName = id => { const client=clients.find(c=>c.id===id); return client ? (client.company || client.name) : "—"; };
         $("#leads-body").innerHTML=leads.map(l=>'<tr><td><strong>'+esc(l.name)+'</strong><small>'+esc(l.company||"")+'</small></td><td>'+esc([l.city,l.country].filter(Boolean).join(", "))+'</td><td><span class="tag">'+esc(l.website_status)+'</span></td><td><strong>'+l.score+'</strong><small>/ 100</small></td><td><span class="priority '+String(l.temperature).toLowerCase()+'">'+esc(l.temperature)+'</span></td><td class="row-actions"><button data-research="'+l.id+'">Research</button><button data-draft="'+l.id+'">Draft email</button></td></tr>').join("")||'<tr><td colspan="6" class="empty">No leads yet. Search an area above.</td></tr>';
         $("#clients-body").innerHTML=clients.map(c=>'<tr><td><strong>'+esc(c.name)+'</strong></td><td>'+esc(c.company)+'</td><td>'+esc(c.email)+'</td><td><span class="tag">'+esc(c.status)+'</span></td></tr>').join("")||'<tr><td colspan="4" class="empty">No clients yet.</td></tr>';
-        $("#projects-body").innerHTML=projects.map(p=>'<tr><td><strong>'+esc(p.name)+'</strong><small>'+esc(p.description)+'</small></td><td>'+esc(p.client_id||"—")+'</td><td><span class="tag">'+esc(p.status)+'</span></td><td>'+esc(p.due_date||"—")+'</td></tr>').join("")||'<tr><td colspan="4" class="empty">No projects yet.</td></tr>';
-        $("#proposals-body").innerHTML=proposals.map(p=>'<tr><td><strong>'+esc(p.title)+'</strong></td><td>'+money(p.amount_cents,p.currency)+'</td><td><span class="tag">'+esc(p.status)+'</span></td><td>'+new Date(p.created_at).toLocaleDateString()+'</td></tr>').join("")||'<tr><td colspan="4" class="empty">No proposals yet.</td></tr>';
+        $("#projects-body").innerHTML=projects.map(p=>'<tr><td><strong>'+esc(p.name)+'</strong><small>'+esc(p.description)+'</small></td><td>'+esc(clientName(p.client_id))+'</td><td><span class="tag">'+esc(p.status)+'</span></td><td>'+esc(p.due_date||"—")+'</td></tr>').join("")||'<tr><td colspan="4" class="empty">No projects yet.</td></tr>';
+        $("#proposals-body").innerHTML=proposals.map(p=>'<tr><td><strong>'+esc(p.title)+'</strong></td><td>'+esc(clientName(p.client_id))+'</td><td>'+money(p.amount_cents,p.currency)+'</td><td><span class="tag">'+esc(p.status)+'</span></td><td>'+new Date(p.created_at).toLocaleDateString()+'</td></tr>').join("")||'<tr><td colspan="5" class="empty">No proposals yet.</td></tr>';
+        $("#tickets-body").innerHTML=tickets.map(t=>'<tr><td><strong>'+esc(t.title)+'</strong><small>'+esc(t.body||"")+'</small></td><td>'+esc(clientName(t.client_id))+'</td><td><span class="priority '+esc(t.priority||"normal")+'">'+esc(t.priority||"normal")+'</span></td><td><span class="tag">'+esc(t.status||"open")+'</span></td><td>'+new Date(t.created_at).toLocaleDateString()+'</td></tr>').join("")||'<tr><td colspan="5" class="empty">No support tickets yet. Create one to track client work.</td></tr>';
         $("#outreach-list").innerHTML=outreach.map(m=>'<article class="panel outreach-card"><div class="card-top"><span class="tag">'+esc(m.status)+'</span><time>'+new Date(m.created_at).toLocaleDateString()+'</time></div><h3>'+esc(m.subject)+'</h3><p class="recipient">'+esc(m.recipient||"No recipient address")+'</p><pre>'+esc(m.body)+'</pre>'+(m.status==="pending_review"?'<button class="button" data-approve="'+m.id+'">Approve draft</button>':m.status==="approved"?'<button class="button" data-send="'+m.id+'">Send approved email</button>':"")+'</article>').join("")||'<div class="panel empty">No outreach drafts yet. Draft from a lead record.</div>';
       } catch(e) { toast(e.message); }
     }
-    function showView(view) {
+    const viewTitles={overview:"Overview",leads:"Leads",clients:"Clients",projects:"Projects",proposals:"Proposals",outreach:"Outreach review",srs:"SRS generator",tickets:"Support tickets"};
+    function showView(view, updateHash=true) {
+      if (!viewTitles[view]) view="overview";
       state.view=view;
       document.querySelectorAll(".view").forEach(x=>x.classList.toggle("active",x.id==="view-"+view));
-      document.querySelectorAll(".nav-item").forEach(x=>x.classList.toggle("active",x.dataset.view===view));
-      const titles={overview:"Overview",leads:"Leads",clients:"Clients",projects:"Projects",proposals:"Proposals",outreach:"Outreach review",srs:"SRS generator"};
-      $("#page-title").textContent=titles[view];
+      document.querySelectorAll(".nav-item").forEach(x=>{
+        const active=x.dataset.view===view;
+        x.classList.toggle("active",active);
+        if(active) x.setAttribute("aria-current","page"); else x.removeAttribute("aria-current");
+      });
+      $("#page-title").textContent=viewTitles[view];
+      document.title=viewTitles[view]+" · AgencyOS";
+      if(updateHash && location.hash!=="#"+view) history.replaceState(null,"","#"+view);
     }
     document.querySelectorAll(".nav-item").forEach(b=>b.addEventListener("click",()=>showView(b.dataset.view)));
+    window.addEventListener("hashchange",()=>showView(location.hash.slice(1),false));
+    showView(location.hash.slice(1),false);
     $("#refresh").addEventListener("click",load);
     $("#discover-form").addEventListener("submit",async e=>{
       e.preventDefault(); const data=Object.fromEntries(new FormData(e.target));
@@ -790,7 +807,13 @@ dialog::backdrop { background: rgba(13,21,39,.5); backdrop-filter: blur(4px); }
     });
     function openModal(title,fields,submit) {
       $("#modal-title").textContent=title;
-      $("#modal-fields").innerHTML=fields.map(f=>'<label>'+f.label+(f.type==="textarea"?'<textarea name="'+f.name+'" '+(f.required?"required":"")+'></textarea>':'<input name="'+f.name+'" type="'+(f.type||"text")+'" '+(f.required?"required":"")+(f.placeholder?' placeholder="'+esc(f.placeholder)+'"':"")+'></label>')).join("");
+      $("#modal-fields").innerHTML=fields.map(f=>{
+        let control;
+        if(f.type==="textarea") control='<textarea name="'+f.name+'" '+(f.required?"required":"")+'></textarea>';
+        else if(f.type==="select") control='<select name="'+f.name+'" '+(f.required?"required":"")+'>'+f.options.map(o=>'<option value="'+esc(o.value)+'">'+esc(o.label)+'</option>').join("")+'</select>';
+        else control='<input name="'+f.name+'" type="'+(f.type||"text")+'" '+(f.required?"required":"")+(f.placeholder?' placeholder="'+esc(f.placeholder)+'"':"")+(f.min!==undefined?' min="'+esc(f.min)+'"':"")+' />';
+        return '<label>'+esc(f.label)+control+'</label>';
+      }).join("");
       $("#modal").showModal();
       $("#modal-save").onclick=async e=>{
         e.preventDefault(); const data=Object.fromEntries(new FormData($("#modal-form")));
@@ -807,22 +830,39 @@ dialog::backdrop { background: rgba(13,21,39,.5); backdrop-filter: blur(4px); }
       {name:"name",label:"Contact name",required:true},{name:"company",label:"Company"},
       {name:"email",label:"Email"},{name:"phone",label:"Phone"}
     ],d=>api("/api/clients",{method:"POST",body:JSON.stringify(d)}));
+    const clientSelectOptions=()=>[{value:"",label:"No linked client"},...state.clients.map(c=>({value:c.id,label:(c.company?c.company+" — ":"")+c.name}))];
     $("#new-project").onclick=()=>openModal("New project",[
-      {name:"name",label:"Project name",required:true},{name:"description",label:"Description",type:"textarea"},
+      {name:"name",label:"Project name",required:true},{name:"client_id",label:"Link to client",type:"select",options:clientSelectOptions()},
+      {name:"description",label:"Description",type:"textarea"},
       {name:"status",label:"Status",placeholder:"discovery"},{name:"due_date",label:"Due date",type:"date"}
-    ],d=>api("/api/projects",{method:"POST",body:JSON.stringify(d)}));
+    ],d=>api("/api/projects",{method:"POST",body:JSON.stringify({...d,client_id:d.client_id||null,status:d.status||"discovery"})}));
     $("#new-proposal").onclick=()=>openModal("New proposal",[
-      {name:"title",label:"Title",required:true},{name:"amount_cents",label:"Amount in cents",type:"number"},
+      {name:"title",label:"Title",required:true},{name:"client_id",label:"Link to client",type:"select",options:clientSelectOptions()},
+      {name:"amount_cents",label:"Amount in cents",type:"number",min:0},
       {name:"currency",label:"Currency code",placeholder:"USD"},{name:"scope",label:"Scope",type:"textarea"}
-    ],d=>api("/api/proposals",{method:"POST",body:JSON.stringify({...d,amount_cents:Number(d.amount_cents||0)})}));
+    ],d=>api("/api/proposals",{method:"POST",body:JSON.stringify({...d,client_id:d.client_id||null,amount_cents:Number(d.amount_cents||0),currency:(d.currency||"USD").toUpperCase()})}));
+    $("#new-ticket").onclick=()=>openModal("Create support ticket",[
+      {name:"client_id",label:"Client",type:"select",options:clientSelectOptions()},
+      {name:"title",label:"Ticket title",required:true},{name:"body",label:"Description",type:"textarea"},
+      {name:"priority",label:"Priority",type:"select",options:[{value:"low",label:"Low"},{value:"normal",label:"Normal"},{value:"high",label:"High"},{value:"urgent",label:"Urgent"}]}
+    ],d=>api("/api/tickets",{method:"POST",body:JSON.stringify({...d,client_id:d.client_id||null,priority:d.priority||"normal"})}));
     $("#srs-form").addEventListener("submit",async e=>{
       e.preventDefault(); const fd=Object.fromEntries(new FormData(e.target));
       const split=x=>(x||"").split(/\n|,/).map(t=>t.trim()).filter(Boolean);
       try {
         const r=await api("/api/srs/generate",{method:"POST",body:JSON.stringify({...fd,users:split(fd.users),features:split(fd.features),integrations:split(fd.integrations),constraints:split(fd.constraints)})});
-        $("#srs-output").textContent=r.markdown; toast("Requirements generated");
+        $("#srs-output").textContent=r.markdown; $("#srs-actions").hidden=false; toast("Requirements generated");
       } catch(err) { toast(err.message); }
     });
+    $("#srs-download").addEventListener("click",()=>{
+      const content=$("#srs-output").textContent;
+      if(!content) return toast("Generate the requirements document first.");
+      const project=($("#srs-form [name=project_name]").value||"agencyos-srs").toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"")||"agencyos-srs";
+      const url=URL.createObjectURL(new Blob([content],{type:"text/markdown;charset=utf-8"}));
+      const link=document.createElement("a"); link.href=url; link.download=project+"-srs.md";
+      document.body.appendChild(link); link.click(); link.remove(); URL.revokeObjectURL(url);
+    });
+    $("#refresh").addEventListener("click",async()=>{await load(); toast("Workspace refreshed");});
     load();
   </script>
 </body>
