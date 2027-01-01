@@ -107,6 +107,7 @@ In **GitHub → Settings → Secrets and variables → Actions**, add:
 | `RESEND_API_KEY` | No | Enable hosted email sending |
 | `EMAIL_FROM` | No | Sender address on a domain you control, verified in Resend |
 | `RESEND_WEBHOOK_SECRET` | No | Resend webhook signing secret; required to process delivery updates |
+| `RESEND_VERIFIED_DOMAIN` | No | Exact domain manually verified in Resend; enables safe health checks when using a sending-only API key |
 | `BACKUP_ENCRYPTION_KEY` | No | 64-character hex key for encrypted database backup artifacts; required by the backup workflow |
 
 The deploy workflow creates a temporary, permission-restricted secrets file on the GitHub runner, uploads these values as encrypted Worker secrets with the deployment, then removes the temporary file. Secrets are not embedded in source code or the Worker bundle.
@@ -115,6 +116,7 @@ For the two new operational secrets, use the GitHub **production Environment** s
 
 - Generate a dedicated backup key locally with `python -c "import secrets; print(secrets.token_hex(32))"`. Save it in a password manager, then add it as `BACKUP_ENCRYPTION_KEY`. Do not paste the key into chat or commit it.
 - Create a Resend webhook after deploying the endpoint described below. Copy its `whsec_...` signing secret into the GitHub production Environment as `RESEND_WEBHOOK_SECRET`, then rerun the Cloudflare deploy workflow so the Worker receives it.
+- In Resend, create a **Sending access** API key restricted to your verified domain and replace `RESEND_API_KEY` with it. Add the exact verified domain (for example, `mail.example.com`) as `RESEND_VERIFIED_DOMAIN`. This lets AgencyOS check that your configured sender matches the approved domain without storing a Resend Full access key in the Worker.
 
 The `BACKUP_ENCRYPTION_KEY` is used by GitHub Actions to encrypt backup artifacts. Keep your own copy: without it, the encrypted backup cannot be restored.
 
@@ -153,7 +155,7 @@ The Cloudflare Worker uses the Supabase Data API and Resend HTTP API. SMTP mode 
 4. Subscribe to the email events `email.sent`, `email.delivery_delayed`, `email.delivered`, `email.opened`, `email.clicked`, `email.bounced`, `email.complained`, `email.failed`, and `email.suppressed`.
 5. Store the webhook's signing secret in the GitHub production Environment as `RESEND_WEBHOOK_SECRET`, then deploy again.
 
-The Outreach screen's **Check setup** control calls `GET /api/email/health`. It reports whether the API key and sender are configured and whether Resend reports the sender domain as verified. A key without domain-read permission may return `permission_limited`; in that case, verify the domain in the Resend dashboard. The Worker never returns the API key or webhook secret. A successful send records the Resend message ID; subsequent signed webhook events update delivery status.
+The Outreach screen's **Check setup** control calls `GET /api/email/health`. It reports whether the API key and sender are configured and whether the sender domain is verified. A sending-only key cannot read the domain list, so AgencyOS compares the sender against `RESEND_VERIFIED_DOMAIN`; restrict that key to the same domain in Resend. The Worker never returns the API key or webhook secret. A successful send records the Resend message ID; subsequent signed webhook events update delivery status.
 
 ## Security and operations
 
