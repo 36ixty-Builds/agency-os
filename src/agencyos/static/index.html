@@ -744,7 +744,7 @@ dialog::backdrop { background: rgba(13,21,39,.5); backdrop-filter: blur(4px); }
   <dialog id="modal"><form method="dialog" class="modal-card" id="modal-form"><div class="modal-head"><h2 id="modal-title">Create record</h2><button class="button button-quiet" value="cancel" aria-label="Close">✕</button></div><div id="modal-fields"></div><div class="modal-actions"><button class="button button-quiet" value="cancel">Cancel</button><button class="button" id="modal-save" value="default">Save</button></div></form></dialog>
   <script>
     const $ = (s) => document.querySelector(s);
-    const state = {view:"overview", leads:[], clients:[], tickets:[]};
+    const state = {view:"overview", leads:[], clients:[], projects:[], proposals:[], outreach:[], tickets:[]};
     const esc = (v) => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
     async function api(path, options={}) {
       const response = await fetch(path, {headers:{"Content-Type":"application/json",...(options.headers||{})}, ...options});
@@ -762,6 +762,58 @@ dialog::backdrop { background: rgba(13,21,39,.5); backdrop-filter: blur(4px); }
       try { return new Intl.NumberFormat(undefined,{style:"currency",currency:currency||"USD",maximumFractionDigits:0}).format((cents||0)/100); }
       catch { return (currency||"USD") + " " + ((cents||0)/100); }
     }
+    const collectionPaths={leads:"/api/leads",clients:"/api/clients",projects:"/api/projects",proposals:"/api/proposals",outreach:"/api/outreach",tickets:"/api/tickets"};
+    function listUrl(key) {
+      const query=$("#search-"+key)?.value.trim()||"";
+      const archived=$("#archive-"+key)?.value==="true";
+      return collectionPaths[key]+"?limit=250&archived="+archived+(query?"&q="+encodeURIComponent(query):"");
+    }
+    function filteredRows(rows,key,field) {
+      const selected=$("#status-"+key)?.value||"";
+      return selected?rows.filter(row=>String(row[field]||"").toLowerCase()===selected.toLowerCase()):rows;
+    }
+    function statusControl(collection,id,value,options,archived) {
+      if(archived) return '<span class="tag">'+esc(value)+'</span>';
+      return '<select class="inline-status" aria-label="Change '+collection+' status" data-status-change="'+collection+'" data-record-id="'+esc(id)+'">'+options.map(option=>'<option value="'+esc(option.value)+'" '+(option.value===value?'selected':'')+'>'+esc(option.label)+'</option>').join("")+'</select>';
+    }
+    function rowActions(collection,id,archived,extra="") {
+      return '<div class="row-actions">'+extra+'<button type="button" data-view-record="'+collection+'" data-record-id="'+esc(id)+'">View</button>'+(archived?'<button type="button" data-restore="'+collection+'" data-record-id="'+esc(id)+'">Restore</button>':'<button type="button" data-edit="'+collection+'" data-record-id="'+esc(id)+'">Edit</button><button type="button" data-archive="'+collection+'" data-record-id="'+esc(id)+'">Archive</button>')+'</div>';
+    }
+    function showRecordDetails(collection,id) {
+      const record=(state[collection]||[]).find(item=>item.id===id);
+      if(!record) return toast("Record not found in this view.");
+      const labels={id:"Record ID",name:"Name",company:"Company",title:"Title",client_id:"Client ID",lead_id:"Lead ID",website:"Website",website_status:"Website status",email:"Email",phone:"Phone",address:"Address",city:"City",country:"Country",category:"Category",score:"Lead score",temperature:"Priority",signals:"Scoring signals",notes:"Notes",status:"Status",description:"Description",due_date:"Due date",amount_cents:"Amount (cents)",currency:"Currency",scope:"Scope",content:"Content",recipient:"Recipient",subject:"Subject",body:"Details",priority:"Priority",created_at:"Created",sent_at:"Sent",scheduled_for:"Scheduled",archived_at:"Archived"};
+      const entries=Object.entries(record).filter(([key,value])=>value!==null&&value!==undefined&&value!=="");
+      $("#record-detail-title").textContent=({leads:"Lead",clients:"Client",projects:"Project",proposals:"Proposal",outreach:"Outreach draft",tickets:"Support ticket"})[collection]+" details";
+      $("#record-detail-fields").innerHTML=entries.map(([key,value])=>'<dt>'+esc(labels[key]||key.replace(/_/g," "))+'</dt><dd>'+esc(Array.isArray(value)?value.join(", "):typeof value==="object"?JSON.stringify(value):value)+'</dd>').join("");
+      $("#record-detail").showModal();
+    }
+    function editRecord(collection,id) {
+      const record=(state[collection]||[]).find(item=>item.id===id);
+      if(!record||record.archived_at) return toast("Restore this record before editing it.");
+      const clientOptions=()=>[{value:"",label:"No linked client"},...state.clients.filter(client=>!client.archived_at).map(client=>({value:client.id,label:(client.company?client.company+" — ":"")+client.name}))];
+      const select=(name,label,values)=>({name,label,type:"select",options:values.map(value=>({value,label:value.replace(/_/g," ")}))});
+      const fields={
+        leads:[{name:"name",label:"Name",required:true},{name:"company",label:"Company"},{name:"website",label:"Website"},{name:"website_status",label:"Website status",...select("website_status","Website status",["UNKNOWN","NO_WEBSITE","BROKEN","WEAK","OK"])},{name:"email",label:"Email"},{name:"phone",label:"Phone"},{name:"address",label:"Address"},{name:"city",label:"City"},{name:"country",label:"Country"},{name:"category",label:"Category"},{name:"notes",label:"Notes",type:"textarea"}],
+        clients:[{name:"name",label:"Contact name",required:true},{name:"company",label:"Company"},{name:"email",label:"Email"},{name:"phone",label:"Phone"},select("status","Status",["prospect","active","inactive","former"]),{name:"notes",label:"Notes",type:"textarea"}],
+        projects:[{name:"name",label:"Project name",required:true},{name:"client_id",label:"Client",type:"select",options:clientOptions()},{name:"description",label:"Description",type:"textarea"},select("status","Status",["discovery","planning","in_progress","on_hold","completed","cancelled"]),{name:"due_date",label:"Due date",type:"date"}],
+        proposals:[{name:"title",label:"Proposal title",required:true},{name:"client_id",label:"Client",type:"select",options:clientOptions()},{name:"amount_cents",label:"Amount in cents",type:"number",min:0},{name:"currency",label:"Currency"},{name:"status",label:"Status",type:"select",options:["draft","sent","accepted","rejected"].map(value=>({value,label:value}))},{name:"scope",label:"Scope",type:"textarea"},{name:"content",label:"Proposal content",type:"textarea"}],
+        outreach:[{name:"subject",label:"Subject",required:true},{name:"recipient",label:"Recipient"},{name:"body",label:"Email body",type:"textarea",required:true}],
+        tickets:[{name:"title",label:"Ticket title",required:true},{name:"client_id",label:"Client",type:"select",options:clientOptions()},{name:"body",label:"Description",type:"textarea"},select("priority","Priority",["low","normal","high","urgent"]),select("status","Status",["open","in_progress","resolved","closed"])]
+      };
+      if(collection==="outreach"&&record.status!=="pending_review") return toast("Only drafts awaiting review can be edited.");
+      const payload={...record};
+      if(collection==="leads") delete payload.score, delete payload.temperature, delete payload.signals;
+      ["id","created_at","archived_at","sent_at","scheduled_for","source","lead_id","channel"].forEach(key=>delete payload[key]);
+      openModal("Edit "+({leads:"lead",clients:"client",projects:"project",proposals:"proposal",outreach:"outreach draft",tickets:"support ticket"})[collection],fields[collection],data=>api(collectionPaths[collection]+"/"+encodeURIComponent(id),{method:"PATCH",body:JSON.stringify(normaliseEditData(collection,data))}),payload);
+    }
+    function normaliseEditData(collection,data) {
+      const result={...data};
+      if("client_id" in result) result.client_id=result.client_id||null;
+      if(collection==="proposals"){result.amount_cents=Number(result.amount_cents||0);result.currency=(result.currency||"USD").toUpperCase();}
+      return result;
+    }
+    function loadCollectionsAfterFilter(){load();}
     async function load() {
       try {
         const data=await api("/api/dashboard");
@@ -775,18 +827,26 @@ dialog::backdrop { background: rgba(13,21,39,.5); backdrop-filter: blur(4px); }
         ];
         $("#stats").innerHTML=cards.map(c=>'<article class="stat-card"><div class="stat-top"><span>'+c[0]+'</span><b>'+c[3]+'</b></div><strong>'+c[1]+'</strong><small>'+c[2]+'</small></article>').join("");
         const results=await Promise.all([
-          api("/api/activity"),api("/api/leads"),api("/api/clients"),api("/api/projects"),api("/api/proposals"),api("/api/outreach"),api("/api/tickets")
+          api("/api/activity"),
+          api(listUrl("leads")),api(listUrl("clients")),api(listUrl("projects")),
+          api(listUrl("proposals")),api(listUrl("outreach")),api(listUrl("tickets"))
         ]);
         const activity=results[0], leads=results[1], clients=results[2], projects=results[3], proposals=results[4], outreach=results[5], tickets=results[6];
+        state.leads=leads; state.clients=clients; state.projects=projects; state.proposals=proposals; state.outreach=outreach; state.tickets=tickets;
         $("#activity").innerHTML=activity.length?activity.slice(0,8).map(a=>'<div class="activity-row"><span class="activity-icon">•</span><span>'+esc(a.message)+'</span><time>'+new Date(a.created_at).toLocaleString()+'</time></div>').join(""):"<p>No activity yet. Add a lead to get started.</p>";
-        state.leads=leads; state.clients=clients; state.tickets=tickets;
         const clientName = id => { const client=clients.find(c=>c.id===id); return client ? (client.company || client.name) : "—"; };
-        $("#leads-body").innerHTML=leads.map(l=>'<tr><td><strong>'+esc(l.name)+'</strong><small>'+esc(l.company||"")+'</small></td><td>'+esc([l.city,l.country].filter(Boolean).join(", "))+'</td><td><span class="tag">'+esc(l.website_status)+'</span></td><td><strong>'+l.score+'</strong><small>/ 100</small></td><td><span class="priority '+String(l.temperature).toLowerCase()+'">'+esc(l.temperature)+'</span></td><td class="row-actions"><button data-research="'+l.id+'">Research</button><button data-draft="'+l.id+'">Draft email</button></td></tr>').join("")||'<tr><td colspan="6" class="empty">No leads yet. Search an area above.</td></tr>';
-        $("#clients-body").innerHTML=clients.map(c=>'<tr><td><strong>'+esc(c.name)+'</strong></td><td>'+esc(c.company)+'</td><td>'+esc(c.email)+'</td><td><span class="tag">'+esc(c.status)+'</span></td></tr>').join("")||'<tr><td colspan="4" class="empty">No clients yet.</td></tr>';
-        $("#projects-body").innerHTML=projects.map(p=>'<tr><td><strong>'+esc(p.name)+'</strong><small>'+esc(p.description)+'</small></td><td>'+esc(clientName(p.client_id))+'</td><td><span class="tag">'+esc(p.status)+'</span></td><td>'+esc(p.due_date||"—")+'</td></tr>').join("")||'<tr><td colspan="4" class="empty">No projects yet.</td></tr>';
-        $("#proposals-body").innerHTML=proposals.map(p=>'<tr><td><strong>'+esc(p.title)+'</strong></td><td>'+esc(clientName(p.client_id))+'</td><td>'+money(p.amount_cents,p.currency)+'</td><td><span class="tag">'+esc(p.status)+'</span></td><td>'+new Date(p.created_at).toLocaleDateString()+'</td></tr>').join("")||'<tr><td colspan="5" class="empty">No proposals yet.</td></tr>';
-        $("#tickets-body").innerHTML=tickets.map(t=>'<tr><td><strong>'+esc(t.title)+'</strong><small>'+esc(t.body||"")+'</small></td><td>'+esc(clientName(t.client_id))+'</td><td><span class="priority '+esc(t.priority||"normal")+'">'+esc(t.priority||"normal")+'</span></td><td><span class="tag">'+esc(t.status||"open")+'</span></td><td>'+new Date(t.created_at).toLocaleDateString()+'</td></tr>').join("")||'<tr><td colspan="5" class="empty">No support tickets yet. Create one to track client work.</td></tr>';
-        $("#outreach-list").innerHTML=outreach.map(m=>'<article class="panel outreach-card"><div class="card-top"><span class="tag">'+esc(m.status)+'</span><time>'+new Date(m.created_at).toLocaleDateString()+'</time></div><h3>'+esc(m.subject)+'</h3><p class="recipient">'+esc(m.recipient||"No recipient address")+'</p><pre>'+esc(m.body)+'</pre>'+(m.status==="pending_review"?'<button class="button" data-approve="'+m.id+'">Approve draft</button>':m.status==="approved"?'<button class="button" data-send="'+m.id+'">Send approved email</button>':"")+'</article>').join("")||'<div class="panel empty">No outreach drafts yet. Draft from a lead record.</div>';
+        const active=(key)=>$("#archive-"+key).value==="true";
+        const leadsShown=filteredRows(leads,"leads","temperature");
+        const clientsShown=filteredRows(clients,"clients","status");
+        const projectsShown=filteredRows(projects,"projects","status");
+        const proposalsShown=filteredRows(proposals,"proposals","status");
+        const ticketsShown=filteredRows(tickets,"tickets","status");
+        $("#leads-body").innerHTML=leadsShown.map(l=>'<tr><td><strong>'+esc(l.name)+'</strong><small>'+esc(l.company||"")+'</small></td><td>'+esc([l.city,l.country].filter(Boolean).join(", "))+'</td><td><span class="tag">'+esc(l.website_status)+'</span></td><td><strong>'+l.score+'</strong><small>/ 100</small></td><td><span class="priority '+String(l.temperature).toLowerCase()+'">'+esc(l.temperature)+'</span></td><td>'+rowActions("leads",l.id,active("leads"),!l.archived_at?'<button data-research="'+l.id+'">Research</button><button data-draft="'+l.id+'">Draft</button>':"")+'</td></tr>').join("")||'<tr><td colspan="6" class="empty">No matching leads. Adjust your search or filters.</td></tr>';
+        $("#clients-body").innerHTML=clientsShown.map(c=>'<tr><td><strong>'+esc(c.name)+'</strong></td><td>'+esc(c.company)+'</td><td>'+esc(c.email)+'</td><td>'+statusControl("clients",c.id,c.status,[{value:"prospect",label:"Prospect"},{value:"active",label:"Active"},{value:"inactive",label:"Inactive"},{value:"former",label:"Former"}],active("clients"))+'</td><td>'+rowActions("clients",c.id,active("clients"))+'</td></tr>').join("")||'<tr><td colspan="5" class="empty">No matching clients.</td></tr>';
+        $("#projects-body").innerHTML=projectsShown.map(p=>'<tr><td><strong>'+esc(p.name)+'</strong><small>'+esc(p.description)+'</small></td><td>'+esc(clientName(p.client_id))+'</td><td>'+statusControl("projects",p.id,p.status,["discovery","planning","in_progress","on_hold","completed","cancelled"].map(value=>({value,label:value.replace(/_/g," ")})),active("projects"))+'</td><td>'+esc(p.due_date||"—")+'</td><td>'+rowActions("projects",p.id,active("projects"))+'</td></tr>').join("")||'<tr><td colspan="5" class="empty">No matching projects.</td></tr>';
+        $("#proposals-body").innerHTML=proposalsShown.map(p=>'<tr><td><strong>'+esc(p.title)+'</strong></td><td>'+esc(clientName(p.client_id))+'</td><td>'+money(p.amount_cents,p.currency)+'</td><td>'+statusControl("proposals",p.id,p.status,["draft","sent","accepted","rejected"].map(value=>({value,label:value})),active("proposals"))+'</td><td>'+new Date(p.created_at).toLocaleDateString()+'</td><td>'+rowActions("proposals",p.id,active("proposals"))+'</td></tr>').join("")||'<tr><td colspan="6" class="empty">No matching proposals.</td></tr>';
+        $("#tickets-body").innerHTML=ticketsShown.map(t=>'<tr><td><strong>'+esc(t.title)+'</strong><small>'+esc(t.body||"")+'</small></td><td>'+esc(clientName(t.client_id))+'</td><td>'+statusControl("tickets",t.id,t.priority,[{value:"low",label:"Low"},{value:"normal",label:"Normal"},{value:"high",label:"High"},{value:"urgent",label:"Urgent"}],active("tickets"))+'</td><td>'+statusControl("tickets",t.id,t.status,["open","in_progress","resolved","closed"].map(value=>({value,label:value.replace(/_/g," ")})),active("tickets"))+'</td><td>'+new Date(t.created_at).toLocaleDateString()+'</td><td>'+rowActions("tickets",t.id,active("tickets"))+'</td></tr>').join("")||'<tr><td colspan="6" class="empty">No matching support tickets.</td></tr>';
+        $("#outreach-list").innerHTML=outreach.map(m=>'<article class="panel outreach-card"><div class="card-top"><span class="tag">'+esc(m.status)+'</span><time>'+new Date(m.created_at).toLocaleDateString()+'</time></div><h3>'+esc(m.subject)+'</h3><p class="recipient">'+esc(m.recipient||"No recipient address")+'</p><pre>'+esc(m.body)+'</pre><div class="row-actions"><button data-view-record="outreach" data-record-id="'+esc(m.id)+'">View</button>'+(m.archived_at?'<button data-restore="outreach" data-record-id="'+esc(m.id)+'">Restore</button>':(m.status==="pending_review"?'<button data-edit="outreach" data-record-id="'+esc(m.id)+'">Edit</button>':'')+'<button data-archive="outreach" data-record-id="'+esc(m.id)+'">Archive</button>')+(m.status==="pending_review"&&!m.archived_at?'<button class="button" data-approve="'+m.id+'">Approve draft</button>':m.status==="approved"&&!m.archived_at?'<button class="button" data-send="'+m.id+'">Send approved email</button>':"")+'</div></article>').join("")||'<div class="panel empty">No matching drafts.</div>';
       } catch(e) { toast(e.message); }
     }
     const viewTitles={overview:"Overview",leads:"Leads",clients:"Clients",projects:"Projects",proposals:"Proposals",outreach:"Outreach review",srs:"SRS generator",tickets:"Support tickets"};
@@ -808,6 +868,12 @@ dialog::backdrop { background: rgba(13,21,39,.5); backdrop-filter: blur(4px); }
     window.addEventListener("popstate",()=>showView(location.hash.slice(1),false));
     showView(location.hash.slice(1),false);
     $("#refresh").addEventListener("click",load);
+    let searchTimer;
+    document.querySelectorAll("[id^='search-']").forEach(input=>input.addEventListener("input",()=>{
+      clearTimeout(searchTimer); searchTimer=setTimeout(load,250);
+    }));
+    document.querySelectorAll("[id^='archive-'],[id^='status-']").forEach(control=>control.addEventListener("change",load));
+    $("#record-detail-close").addEventListener("click",()=>$("#record-detail").close());
     $("#discover-form").addEventListener("submit",async e=>{
       e.preventDefault(); const data=Object.fromEntries(new FormData(e.target));
       try {
@@ -819,18 +885,41 @@ dialog::backdrop { background: rgba(13,21,39,.5); backdrop-filter: blur(4px); }
       const b=e.target.closest("button"); if(!b)return;
       try {
         if(b.dataset.research){await api("/api/leads/"+b.dataset.research+"/research",{method:"POST"});toast("Website research complete");await load();}
-        if(b.dataset.draft){await api("/api/outreach/drafts?lead_id="+encodeURIComponent(b.dataset.draft),{method:"POST"});toast("Draft created; nothing was sent");await load();showView("outreach");}
-        if(b.dataset.approve){await api("/api/outreach/"+b.dataset.approve+"/approve",{method:"POST"});toast("Draft approved");await load();}
-        if(b.dataset.send){await api("/api/outreach/"+b.dataset.send+"/send",{method:"POST"});toast("Email sent");await load();}
+        else if(b.dataset.draft){await api("/api/outreach/drafts?lead_id="+encodeURIComponent(b.dataset.draft),{method:"POST"});toast("Draft created; nothing was sent");await load();showView("outreach");}
+        else if(b.dataset.approve){await api("/api/outreach/"+b.dataset.approve+"/approve",{method:"POST"});toast("Draft approved");await load();}
+        else if(b.dataset.send){await api("/api/outreach/"+b.dataset.send+"/send",{method:"POST"});toast("Email sent");await load();}
+        else if(b.dataset.viewRecord){showRecordDetails(b.dataset.viewRecord,b.dataset.recordId);}
+        else if(b.dataset.edit){editRecord(b.dataset.edit,b.dataset.recordId);}
+        else if(b.dataset.archive){
+          const collection=b.dataset.archive,id=b.dataset.recordId;
+          if(!window.confirm("Archive this record? It can be restored later.")) return;
+          await api(collectionPaths[collection]+"/"+encodeURIComponent(id)+"/archive",{method:"POST"});
+          toast("Record archived");await load();
+        }
+        else if(b.dataset.restore){
+          const collection=b.dataset.restore,id=b.dataset.recordId;
+          await api(collectionPaths[collection]+"/"+encodeURIComponent(id)+"/restore",{method:"POST"});
+          toast("Record restored");await load();
+        }
       } catch(err) { toast(err.message); }
     });
-    function openModal(title,fields,submit) {
+    document.body.addEventListener("change",async e=>{
+      const control=e.target.closest("[data-status-change]"); if(!control)return;
+      const collection=control.dataset.statusChange,id=control.dataset.recordId;
+      const field=collection==="tickets"?(control.parentElement.cellIndex===2?"priority":"status"):"status";
+      try {
+        await api(collectionPaths[collection]+"/"+encodeURIComponent(id),{method:"PATCH",body:JSON.stringify({[field]:control.value})});
+        toast(field==="priority"?"Priority updated":"Status updated"); await load();
+      } catch(err) { toast(err.message); await load(); }
+    });
+    function openModal(title,fields,submit,initial={}) {
       $("#modal-title").textContent=title;
       $("#modal-fields").innerHTML=fields.map(f=>{
+        const value=initial[f.name]??"";
         let control;
-        if(f.type==="textarea") control='<textarea name="'+f.name+'" '+(f.required?"required":"")+'></textarea>';
-        else if(f.type==="select") control='<select name="'+f.name+'" '+(f.required?"required":"")+'>'+f.options.map(o=>'<option value="'+esc(o.value)+'">'+esc(o.label)+'</option>').join("")+'</select>';
-        else control='<input name="'+f.name+'" type="'+(f.type||"text")+'" '+(f.required?"required":"")+(f.placeholder?' placeholder="'+esc(f.placeholder)+'"':"")+(f.min!==undefined?' min="'+esc(f.min)+'"':"")+' />';
+        if(f.type==="textarea") control='<textarea name="'+f.name+'" '+(f.required?"required":"")+'>'+esc(value)+'</textarea>';
+        else if(f.type==="select") control='<select name="'+f.name+'" '+(f.required?"required":"")+'>'+f.options.map(o=>'<option value="'+esc(o.value)+'" '+(String(o.value)===String(value)?'selected':'')+'>'+esc(o.label)+'</option>').join("")+'</select>';
+        else control='<input name="'+f.name+'" type="'+(f.type||"text")+'" value="'+esc(value)+'" '+(f.required?"required":"")+(f.placeholder?' placeholder="'+esc(f.placeholder)+'"':"")+(f.min!==undefined?' min="'+esc(f.min)+'"':"")+' />';
         return '<label>'+esc(f.label)+control+'</label>';
       }).join("");
       $("#modal").showModal();
