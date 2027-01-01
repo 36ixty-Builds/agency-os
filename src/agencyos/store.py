@@ -22,9 +22,12 @@ TABLE_FIELDS: dict[str, tuple[str, ...]] = {
     "proposals": ("id", "client_id", "title", "amount_cents", "currency", "status", "scope",
                   "content", "created_at", "archived_at"),
     "outreach_messages": ("id", "lead_id", "channel", "recipient", "subject", "body", "status",
-                          "scheduled_for", "sent_at", "created_at", "archived_at"),
+                          "scheduled_for", "sent_at", "created_at", "archived_at",
+                          "provider_message_id", "delivery_status", "delivery_updated_at", "delivery_error"),
     "activities": ("id", "kind", "message", "entity_id", "created_at"),
     "support_tickets": ("id", "client_id", "title", "body", "status", "priority", "created_at", "archived_at"),
+    "email_events": ("id", "outreach_message_id", "provider_message_id", "event_type", "payload",
+                     "received_at", "created_at"),
 }
 
 SQLITE_SCHEMA = """
@@ -51,8 +54,17 @@ CREATE TABLE IF NOT EXISTS proposals (
 CREATE TABLE IF NOT EXISTS outreach_messages (
  id TEXT PRIMARY KEY, lead_id TEXT, channel TEXT NOT NULL DEFAULT 'email', recipient TEXT,
  subject TEXT NOT NULL DEFAULT '', body TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending_review',
- scheduled_for TEXT, sent_at TEXT, created_at TEXT NOT NULL, archived_at TEXT
+ scheduled_for TEXT, sent_at TEXT, created_at TEXT NOT NULL, archived_at TEXT,
+ provider_message_id TEXT, delivery_status TEXT NOT NULL DEFAULT 'not_tracked',
+ delivery_updated_at TEXT, delivery_error TEXT
 );
+CREATE TABLE IF NOT EXISTS email_events (
+ id TEXT PRIMARY KEY, outreach_message_id TEXT REFERENCES outreach_messages(id) ON DELETE SET NULL,
+ provider_message_id TEXT NOT NULL, event_type TEXT NOT NULL, payload TEXT NOT NULL,
+ received_at TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS email_events_provider_message_idx ON email_events(provider_message_id, received_at DESC);
+CREATE INDEX IF NOT EXISTS email_events_message_idx ON email_events(outreach_message_id, received_at DESC);
 CREATE TABLE IF NOT EXISTS activities (
  id TEXT PRIMARY KEY, kind TEXT NOT NULL, message TEXT NOT NULL, entity_id TEXT, created_at TEXT NOT NULL
 );
@@ -101,6 +113,15 @@ class Database:
                     columns = {row["name"] for row in conn.execute(f'PRAGMA table_info("{table}")')}
                     if "archived_at" not in columns:
                         conn.execute(f'ALTER TABLE "{table}" ADD COLUMN archived_at TEXT')
+                outreach_columns = {row["name"] for row in conn.execute('PRAGMA table_info("outreach_messages")')}
+                for column, definition in (
+                    ("provider_message_id", "TEXT"),
+                    ("delivery_status", "TEXT NOT NULL DEFAULT 'not_tracked'"),
+                    ("delivery_updated_at", "TEXT"),
+                    ("delivery_error", "TEXT"),
+                ):
+                    if column not in outreach_columns:
+                        conn.execute(f'ALTER TABLE outreach_messages ADD COLUMN "{column}" {definition}')
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.path, timeout=15)
@@ -138,11 +159,12 @@ class Database:
     @staticmethod
     def _normalise(row: dict[str, Any]) -> dict[str, Any]:
         result = dict(row)
-        if isinstance(result.get("signals"), str):
-            try:
-                result["signals"] = json.loads(result["signals"])
-            except json.JSONDecodeError:
-                result["signals"] = []
+        for field in ("signals", "payload"):
+            if isinstance(result.get(field), str):
+                try:
+                    result[field] = json.loads(result[field])
+                except json.JSONDecodeError:
+                    result[field] = [] if field == "signals" else {}
         return result
 
     def list(self, table: str, *, limit: int = 100, query: str | None = None,
@@ -157,11 +179,12 @@ class Database:
             "outreach_messages": ("recipient", "subject", "body", "status"),
             "support_tickets": ("title", "body", "status", "priority"),
             "activities": ("kind", "message"),
+            "email_events": ("provider_message_id", "event_type"),
         }[table]
         term = re.sub(r"[^a-zA-Z0-9 @._+\\-]", " ", query or "").strip()[:100]
         if self.remote:
             params = {"select": "*", "order": "created_at.desc", "limit": str(limit)}
-            if table != "activities":
+            if table not in {"activities", "email_events"}:
                 params["archived_at"] = "not.is.null" if archived else "is.null"
             if term:
                 params["or"] = "(" + ",".join(f"{field}.ilike.*{term}*" for field in searchable) + ")"
@@ -169,7 +192,7 @@ class Database:
             return [self._normalise(row) for row in rows]
         clauses: list[str] = []
         values: list[Any] = []
-        if table != "activities":
+        if table not in {"activities", "email_events"}:
             clauses.append("archived_at IS NOT NULL" if archived else "archived_at IS NULL")
         if term:
             clauses.append("(" + " OR ".join(f'"{field}" LIKE ?' for field in searchable) + ")")
@@ -198,8 +221,10 @@ class Database:
         if not set(values).issubset(allowed):
             raise ValueError("Unexpected data field.")
         row = {"id": str(uuid4()), "created_at": utc_now(), **values}
-        if table == "leads" and isinstance(row.get("signals"), (list, dict)) and not self.remote:
-            row["signals"] = json.dumps(row["signals"])
+        if not self.remote:
+            for field in ("signals", "payload"):
+                if isinstance(row.get(field), (list, dict)):
+                    row[field] = json.dumps(row[field])
         if self.remote:
             rows = self._remote("POST", table, payload=row) or []
             return self._normalise(rows[0] if rows else row)
@@ -234,15 +259,56 @@ class Database:
                 return None
         return self.get(table, record_id)
 
+    def find_outreach_by_provider_id(self, provider_message_id: str) -> dict[str, Any] | None:
+        self._validate_table("outreach_messages")
+        if self.remote:
+            rows = self._remote(
+                "GET", "outreach_messages",
+                params={"select": "*", "provider_message_id": f"eq.{provider_message_id}", "limit": "1"},
+            ) or []
+            return self._normalise(rows[0]) if rows else None
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM outreach_messages WHERE provider_message_id = ? LIMIT 1",
+                (provider_message_id,),
+            ).fetchone()
+            return self._normalise(dict(row)) if row else None
+
+    def claim_outreach_send(self, message_id: str) -> dict[str, Any] | None:
+        """Atomically claim an approved or failed send so two requests cannot send twice."""
+        values = {"status": "sending", "delivery_error": None}
+        if self.remote:
+            rows = self._remote(
+                "PATCH", "outreach_messages",
+                params={
+                    "id": f"eq.{message_id}",
+                    "status": "in.(approved,send_failed)",
+                    "archived_at": "is.null",
+                },
+                payload=values,
+            ) or []
+            return self._normalise(rows[0]) if rows else None
+        with self._connect() as conn:
+            cursor = conn.execute(
+                """UPDATE outreach_messages
+                   SET status = ?, delivery_error = NULL
+                   WHERE id = ? AND status IN ('approved', 'send_failed')
+                     AND archived_at IS NULL""",
+                (values["status"], message_id),
+            )
+            if not cursor.rowcount:
+                return None
+        return self.get("outreach_messages", message_id)
+
     def count(self, table: str) -> int:
         self._validate_table(table)
         if self.remote:
             params = {"select": "id", "limit": "1000"}
-            if table != "activities":
+            if table not in {"activities", "email_events"}:
                 params["archived_at"] = "is.null"
             rows = self._remote("GET", table, params=params) or []
             return len(rows)
-        clause = "" if table == "activities" else " WHERE archived_at IS NULL"
+        clause = "" if table in {"activities", "email_events"} else " WHERE archived_at IS NULL"
         with self._connect() as conn:
             return int(conn.execute(f'SELECT COUNT(*) FROM "{table}"{clause}').fetchone()[0])
 
