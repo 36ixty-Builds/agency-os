@@ -695,6 +695,106 @@ def apply_delivery_status(db: Database, message_id: str, delivery_state: str) ->
             },
         )
 
+GMAIL_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token"
+GMAIL_SEND_ENDPOINT = "https://gmail.googleapis.com/gmail/v1/users/me/messages/send"
+GMAIL_SECRET_NAMES = ("GMAIL_CLIENT_ID", "GMAIL_CLIENT_SECRET", "GMAIL_REFRESH_TOKEN")
+
+
+class GmailAuthorizationError(ValueError):
+    """Safe-to-display Gmail OAuth configuration or authorization error."""
+
+
+def gmail_configuration_state() -> tuple[bool, bool, list[str]]:
+    values = {name: runtime_value(name) for name in GMAIL_SECRET_NAMES}
+    present = any(values.values())
+    missing = [name for name, value in values.items() if not value]
+    return present, not missing, missing
+
+
+async def gmail_access_token() -> str:
+    present, complete, missing = gmail_configuration_state()
+    if not present or not complete:
+        missing_text = ", ".join(missing or GMAIL_SECRET_NAMES)
+        raise GmailAuthorizationError(
+            "Gmail is not fully configured. Add these Worker secrets: " + missing_text + "."
+        )
+
+    async with httpx.AsyncClient(timeout=15) as client:
+        response = await client.post(
+            GMAIL_TOKEN_ENDPOINT,
+            data={
+                "client_id": runtime_value("GMAIL_CLIENT_ID"),
+                "client_secret": runtime_value("GMAIL_CLIENT_SECRET"),
+                "refresh_token": runtime_value("GMAIL_REFRESH_TOKEN"),
+                "grant_type": "refresh_token",
+            },
+        )
+    try:
+        payload = response.json()
+    except ValueError:
+        payload = {}
+    if response.status_code >= 400:
+        error = str(payload.get("error", ""))
+        if error == "invalid_grant":
+            raise GmailAuthorizationError(
+                "Google rejected the Gmail refresh token. Re-authorize AgencyOS and replace GMAIL_REFRESH_TOKEN."
+            )
+        if error == "invalid_client":
+            raise GmailAuthorizationError(
+                "Google rejected the OAuth client credentials. Check GMAIL_CLIENT_ID and GMAIL_CLIENT_SECRET."
+            )
+        raise GmailAuthorizationError(
+            "Google could not authorize Gmail sending. Check the OAuth credentials and gmail.send permission."
+        )
+    token = payload.get("access_token")
+    if not token:
+        raise GmailAuthorizationError("Google returned no Gmail access token.")
+    return str(token)
+
+
+async def inspect_gmail_sender(sender: str) -> dict[str, Any]:
+    present, complete, missing = gmail_configuration_state()
+    _, sender_address = parseaddr(sender)
+    base = {
+        "provider": "gmail",
+        "client_id_configured": bool(runtime_value("GMAIL_CLIENT_ID")),
+        "client_secret_configured": bool(runtime_value("GMAIL_CLIENT_SECRET")),
+        "refresh_token_configured": bool(runtime_value("GMAIL_REFRESH_TOKEN")),
+        "sender_configured": bool(sender_address),
+        "sender_address": sender_address or None,
+        "domain_verified": False,
+        "webhook_configured": False,
+    }
+    if not present:
+        return {**base, "status": "not_configured", "message": "Add the Gmail OAuth credentials to enable email sending."}
+    if not complete:
+        return {
+            **base,
+            "status": "incomplete_configuration",
+            "message": "Gmail setup is incomplete. Missing: " + ", ".join(missing) + ".",
+        }
+    if not sender_address:
+        return {**base, "status": "invalid_sender", "message": "Set EMAIL_FROM to your authorized Gmail address."}
+    try:
+        await gmail_access_token()
+    except GmailAuthorizationError as exc:
+        return {**base, "status": "authorization_failed", "message": str(exc)}
+    except httpx.HTTPError:
+        return {
+            **base,
+            "status": "provider_unavailable",
+            "message": "Google's authorization service could not be reached. Try again shortly.",
+        }
+    return {
+        **base,
+        "status": "connected",
+        "message": (
+            f"Gmail authorization is working for AgencyOS. Messages will be sent as {sender_address}. "
+            "Gmail delivery and bounce events are not tracked by this integration."
+        ),
+    }
+
+
 @app.post("/api/outreach/{message_id}/send")
 async def send_outreach(message_id: str, _: str = Depends(require_auth),
                         db: Database = Depends(database)):
@@ -706,18 +806,39 @@ async def send_outreach(message_id: str, _: str = Depends(require_auth),
     if not message.get("recipient"):
         raise HTTPException(status_code=422, detail="The lead has no email address.")
 
+    gmail_present, gmail_configured, gmail_missing = gmail_configuration_state()
     api_key = runtime_value("RESEND_API_KEY")
-    sender = runtime_value("EMAIL_FROM", "AgencyOS <onboarding@resend.dev>")
+    sender = runtime_value("EMAIL_FROM", "AgencyOS <thatkat6ixty@gmail.com>")
     host = runtime_value("SMTP_HOST")
-    if not api_key and (not host or runtime_value("CLOUDFLARE_WORKER", "").lower() == "true"):
-        raise HTTPException(status_code=503, detail="Configure Resend before sending from the Cloudflare Worker.")
-    if api_key:
+    access_token = None
+
+    if gmail_present and not gmail_configured:
+        raise HTTPException(
+            status_code=503,
+            detail="Gmail setup is incomplete. Add: " + ", ".join(gmail_missing) + ".",
+        )
+    if gmail_configured:
+        _, sender_address = parseaddr(sender)
+        if not sender_address:
+            raise HTTPException(status_code=503, detail="Set EMAIL_FROM to your authorized Gmail address.")
+        try:
+            access_token = await gmail_access_token()
+        except GmailAuthorizationError as exc:
+            raise HTTPException(status_code=503, detail=str(exc))
+        except httpx.HTTPError:
+            raise HTTPException(status_code=503, detail="Google's authorization service is unavailable.")
+    elif api_key:
         sender_health = await inspect_resend_sender(api_key, sender)
         if sender_health["status"] not in {"verified", "verified_by_configuration"}:
             raise HTTPException(
                 status_code=503,
                 detail="Email sender is not ready: " + sender_health["message"],
             )
+    elif not host or runtime_value("CLOUDFLARE_WORKER", "").lower() == "true":
+        raise HTTPException(
+            status_code=503,
+            detail="Configure Gmail OAuth credentials before sending from the Cloudflare Worker.",
+        )
 
     claimed = db.claim_outreach_send(message_id)
     if not claimed:
@@ -725,7 +846,24 @@ async def send_outreach(message_id: str, _: str = Depends(require_auth),
 
     provider_message_id = None
     try:
-        if api_key:
+        if gmail_configured:
+            email = EmailMessage()
+            email["From"] = sender
+            email["To"] = claimed["recipient"]
+            email["Subject"] = claimed["subject"]
+            email.set_content(claimed["body"])
+            raw_message = base64.urlsafe_b64encode(email.as_bytes()).decode("ascii").rstrip("=")
+            async with httpx.AsyncClient(timeout=25) as client:
+                response = await client.post(
+                    GMAIL_SEND_ENDPOINT,
+                    headers={"Authorization": f"Bearer {access_token}"},
+                    json={"raw": raw_message},
+                )
+            response.raise_for_status()
+            provider_message_id = response.json().get("id")
+            if not provider_message_id:
+                raise HTTPException(status_code=502, detail="Gmail returned no message ID.")
+        elif api_key:
             async with httpx.AsyncClient(timeout=20) as client:
                 response = await client.post(
                     "https://api.resend.com/emails",
@@ -782,8 +920,7 @@ async def send_outreach(message_id: str, _: str = Depends(require_auth),
         "delivery_error": None,
     })
     if provider_message_id:
-        # A provider webhook can beat the send-response write. Reconcile any event that
-        # arrived before the provider ID was saved so the delivery state is not lost.
+        # Reconcile a provider event that arrived before its message ID was saved.
         pending_events = db.list("email_events", limit=250, query=provider_message_id)
         for event in reversed(pending_events):
             if event.get("outreach_message_id") != message_id:
