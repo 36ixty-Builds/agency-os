@@ -146,6 +146,39 @@ def test_support_ticket_create_and_list(monkeypatch, tmp_path) -> None:
         assert any(item["id"] == ticket["id"] for item in listed.json())
 
 
+def test_archive_guards_preserve_client_links_and_outreach_history(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("AGENCYOS_PASSWORD", "test-password")
+    monkeypatch.setenv("AGENCYOS_USERNAME", "admin")
+    monkeypatch.setenv("AGENCYOS_DB_PATH", str(tmp_path / "agencyos.db"))
+    monkeypatch.delenv("SUPABASE_URL", raising=False)
+    monkeypatch.delenv("SUPABASE_SERVICE_ROLE_KEY", raising=False)
+    auth = ("admin", "test-password")
+
+    with TestClient(app) as client:
+        customer = client.post("/api/clients", auth=auth, json={"name": "Linked Customer"}).json()
+        project = client.post("/api/projects", auth=auth, json={
+            "name": "Active customer project", "client_id": customer["id"]
+        })
+        assert project.status_code == 201
+        protected = client.post(f"/api/clients/{customer['id']}/archive", auth=auth)
+        assert protected.status_code == 409
+
+        archived_project = client.post(f"/api/projects/{project.json()['id']}/archive", auth=auth)
+        assert archived_project.status_code == 200
+        archived_client = client.post(f"/api/clients/{customer['id']}/archive", auth=auth)
+        assert archived_client.status_code == 200
+
+        lead = client.post("/api/leads", auth=auth, json={
+            "name": "History Test", "email": "history@example.com"
+        }).json()
+        draft = client.post("/api/outreach/drafts", auth=auth, params={"lead_id": lead["id"]}).json()
+        approved = client.post(f"/api/outreach/{draft['id']}/approve", auth=auth)
+        assert approved.status_code == 200
+        protected_draft = client.post(f"/api/outreach/{draft['id']}/archive", auth=auth)
+        assert protected_draft.status_code == 409
+        assert client.get("/api/outreach", auth=auth).json()[0]["status"] == "approved"
+
+
 def test_sidebar_items_have_matching_views(monkeypatch) -> None:
     monkeypatch.setenv("AGENCYOS_PASSWORD", "test-password")
     monkeypatch.setenv("AGENCYOS_USERNAME", "admin")
@@ -156,6 +189,11 @@ def test_sidebar_items_have_matching_views(monkeypatch) -> None:
     for view in ("overview", "leads", "clients", "projects", "proposals", "outreach", "srs", "tickets"):
         assert f'data-view="{view}"' in page
         assert f'id="view-{view}"' in page
+    for collection in ("leads", "clients", "projects", "proposals", "outreach", "tickets"):
+        assert f'id="search-{collection}"' in page
+        assert f'id="archive-{collection}"' in page
+    assert 'data-status-change=' in page
+    assert 'id="record-detail"' in page
 
 
 
