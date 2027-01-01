@@ -156,3 +156,88 @@ def test_sidebar_items_have_matching_views(monkeypatch) -> None:
     for view in ("overview", "leads", "clients", "projects", "proposals", "outreach", "srs", "tickets"):
         assert f'data-view="{view}"' in page
         assert f'id="view-{view}"' in page
+
+
+
+def test_managed_records_support_edit_search_archive_and_restore(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("AGENCYOS_PASSWORD", "test-password")
+    monkeypatch.setenv("AGENCYOS_USERNAME", "admin")
+    monkeypatch.setenv("AGENCYOS_DB_PATH", str(tmp_path / "agencyos.db"))
+    monkeypatch.delenv("SUPABASE_URL", raising=False)
+    monkeypatch.delenv("SUPABASE_SERVICE_ROLE_KEY", raising=False)
+    auth = ("admin", "test-password")
+
+    with TestClient(app) as client:
+        lead = client.post("/api/leads", auth=auth, json={
+            "name": "Alpha Studio", "company": "Alpha", "city": "Johannesburg"
+        }).json()
+        updated_lead = client.patch(f"/api/leads/{lead['id']}", auth=auth, json={
+            "website": "https://alpha.example", "notes": "Follow up next week"
+        })
+        assert updated_lead.status_code == 200
+        assert updated_lead.json()["website"] == "https://alpha.example"
+        assert updated_lead.json()["score"] >= 0
+
+        search = client.get("/api/leads", auth=auth, params={"q": "Alpha"})
+        assert search.status_code == 200
+        assert [row["id"] for row in search.json()] == [lead["id"]]
+
+        archived = client.post(f"/api/leads/{lead['id']}/archive", auth=auth)
+        assert archived.status_code == 200
+        assert archived.json()["archived_at"]
+        assert client.get("/api/leads", auth=auth).json() == []
+        archived_rows = client.get("/api/leads", auth=auth, params={"archived": "true"})
+        assert archived_rows.status_code == 200
+        assert archived_rows.json()[0]["id"] == lead["id"]
+
+        restored = client.post(f"/api/leads/{lead['id']}/restore", auth=auth)
+        assert restored.status_code == 200
+        assert restored.json()["archived_at"] is None
+
+        customer = client.post("/api/clients", auth=auth, json={
+            "name": "Example Client", "status": "prospect"
+        }).json()
+        client_update = client.patch(f"/api/clients/{customer['id']}", auth=auth, json={
+            "status": "active", "email": "ops@example.com"
+        })
+        assert client_update.status_code == 200
+        assert client_update.json()["status"] == "active"
+
+        project = client.post("/api/projects", auth=auth, json={
+            "name": "Portal", "client_id": customer["id"]
+        }).json()
+        project_update = client.patch(f"/api/projects/{project['id']}", auth=auth, json={
+            "status": "in_progress", "due_date": "2027-02-15"
+        })
+        assert project_update.status_code == 200
+        assert project_update.json()["status"] == "in_progress"
+
+        proposal = client.post("/api/proposals", auth=auth, json={
+            "title": "Portal proposal", "client_id": customer["id"], "amount_cents": 250000
+        }).json()
+        proposal_update = client.patch(f"/api/proposals/{proposal['id']}", auth=auth, json={
+            "status": "sent", "currency": "zar"
+        })
+        assert proposal_update.status_code == 200
+        assert proposal_update.json()["status"] == "sent"
+        assert proposal_update.json()["currency"] == "ZAR"
+
+        ticket = client.post("/api/tickets", auth=auth, json={
+            "client_id": customer["id"], "title": "Fix login"
+        }).json()
+        ticket_update = client.patch(f"/api/tickets/{ticket['id']}", auth=auth, json={
+            "status": "resolved", "priority": "urgent"
+        })
+        assert ticket_update.status_code == 200
+        assert ticket_update.json()["status"] == "resolved"
+        assert ticket_update.json()["priority"] == "urgent"
+
+        invalid = client.patch(f"/api/projects/{project['id']}", auth=auth, json={
+            "status": "not-a-real-status"
+        })
+        assert invalid.status_code == 422
+
+        forbidden = client.patch(f"/api/leads/{lead['id']}", auth=("wrong", "wrong"), json={
+            "name": "No access"
+        })
+        assert forbidden.status_code == 401
