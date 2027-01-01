@@ -12,6 +12,7 @@ AgencyOS is designed for agencies working in both local and international market
 - **Website qualification:** classify prospects as `NO_WEBSITE`, `BROKEN`, `WEAK`, or `OK`; calculate a transparent 0–100 score and HOT / WARM / LOW priority.
 - **Human-reviewed outreach:** draft tailored emails, approve them, then explicitly send through Resend or local SMTP. Creating a draft never sends an email.
 - **CRM and delivery:** manage leads, clients, projects, proposals, support tickets, and activity.
+- **Record management:** search and filter records, open record details, edit fields and workflow statuses, and reversibly archive or restore records.
 - **SRS generator:** turn a structured discovery brief into a Markdown software requirements document.
 - **Dashboard:** responsive web workspace for daily agency operations.
 - **Local-first:** SQLite works without a hosted database; hosted mode uses Supabase Postgres.
@@ -167,9 +168,23 @@ GitHub Actions runs Python compilation and route/workflow integration tests on e
 | GET / POST | `/api/clients` | Client CRM |
 | GET / POST | `/api/projects` | Project tracking |
 | GET / POST | `/api/proposals` | Proposal tracking |
+| PATCH | `/api/leads/{id}` | Edit a lead |
+| POST | `/api/leads/{id}/archive` or `/restore` | Soft-archive or restore a lead |
+| PATCH | `/api/clients/{id}` | Edit client details and account status |
+| POST | `/api/clients/{id}/archive` or `/restore` | Soft-archive or restore a client |
+| PATCH | `/api/projects/{id}` | Edit project details and delivery status |
+| POST | `/api/projects/{id}/archive` or `/restore` | Soft-archive or restore a project |
+| PATCH | `/api/proposals/{id}` | Edit proposal details and commercial status |
+| POST | `/api/proposals/{id}/archive` or `/restore` | Soft-archive or restore a proposal |
+| PATCH | `/api/tickets/{id}` | Edit ticket details, priority and status |
+| POST | `/api/tickets/{id}/archive` or `/restore` | Soft-archive or restore a ticket |
+| PATCH | `/api/outreach/{id}` | Edit a draft awaiting review |
+| POST | `/api/outreach/{id}/archive` or `/restore` | Soft-archive or restore an unsent draft |
 | POST | `/api/srs/generate` | Generate Markdown SRS |
 | GET / POST | `/api/tickets` | Support ticket tracking |
 | GET | `/api/activity` | Activity feed |
+
+List endpoints for managed records accept `q` for text search, `limit` for result size, and `archived=true` to view archived records. The default list view returns active records only. Archive operations are reversible and retain the underlying rows; hard deletion is not exposed through the application.
 
 All endpoints except `GET /health` require HTTP Basic authentication.
 
