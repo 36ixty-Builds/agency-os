@@ -659,6 +659,9 @@ dialog::backdrop { background: rgba(13,21,39,.5); backdrop-filter: blur(4px); }
 .collection-tools select{min-height:38px;padding:8px 10px;font-size:11px;color:var(--ink-soft)}
 .detail-list{display:grid;grid-template-columns:140px minmax(0,1fr);gap:10px 16px;margin:0}.detail-list dt{font-size:11px;font-weight:750;color:var(--muted);text-transform:capitalize}.detail-list dd{margin:0;font-size:12px;color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere}.row-actions{white-space:nowrap}.row-actions button{margin:2px}
 @media(max-width:760px){.collection-tools{align-items:stretch}.collection-tools input,.collection-tools select{width:100%;flex:1 1 100%}.detail-list{grid-template-columns:1fr;gap:4px}.detail-list dd{margin-bottom:10px}}
+
+.email-health-panel{display:flex;align-items:center;justify-content:space-between;gap:16px;margin:0 0 14px;padding:14px 16px}.email-health-panel strong{font-size:13px}.email-health-panel p{margin:5px 0 0;color:var(--muted);font-size:12px;max-width:720px}.delivery-tag{margin-left:7px}.email-health-panel .button{flex-shrink:0}
+@media(max-width:700px){.email-health-panel{align-items:stretch;flex-direction:column}}
 </style>
 </head>
 <body>
@@ -716,6 +719,7 @@ dialog::backdrop { background: rgba(13,21,39,.5); backdrop-filter: blur(4px); }
     </section>
     <section id="view-outreach" class="view">
       <div class="section-head"><div><div class="eyebrow">HUMAN APPROVAL</div><h2>Outreach review</h2><p>Nothing is sent until you approve it.</p></div></div>
+      <div class="panel email-health-panel"><div><strong>Email sending configuration</strong><p id="email-health-text">Check that the sender domain is verified before sending client outreach.</p></div><button class="button button-quiet" id="email-health-check" type="button">Check setup</button></div>
       <div class="collection-tools"><input id="search-outreach" type="search" placeholder="Search drafts, recipients or subject" aria-label="Search outreach"><select id="archive-outreach" aria-label="Outreach archive view"><option value="false">Active drafts</option><option value="true">Archived drafts</option></select></div>
       <div id="outreach-list" class="card-grid"></div>
     </section>
@@ -830,9 +834,11 @@ dialog::backdrop { background: rgba(13,21,39,.5); backdrop-filter: blur(4px); }
         const results=await Promise.all([
           api("/api/activity"),
           api(listUrl("leads")),api(listUrl("clients")),api(listUrl("projects")),
-          api(listUrl("proposals")),api(listUrl("outreach")),api(listUrl("tickets"))
+          api(listUrl("proposals")),api(listUrl("outreach")),api(listUrl("tickets")),api("/api/email/health")
         ]);
-        const activity=results[0], leads=results[1], clients=results[2], projects=results[3], proposals=results[4], outreach=results[5], tickets=results[6];
+        const activity=results[0], leads=results[1], clients=results[2], projects=results[3], proposals=results[4], outreach=results[5], tickets=results[6], emailHealth=results[7];
+        state.emailHealth=emailHealth;
+        $("#email-health-text").textContent=emailHealth.message+" ("+emailHealth.status.replace(/_/g," ")+")";
         state.leads=leads; state.clients=clients; state.projects=projects; state.proposals=proposals; state.outreach=outreach; state.tickets=tickets;
         $("#activity").innerHTML=activity.length?activity.slice(0,8).map(a=>'<div class="activity-row"><span class="activity-icon">•</span><span>'+esc(a.message)+'</span><time>'+new Date(a.created_at).toLocaleString()+'</time></div>').join(""):"<p>No activity yet. Add a lead to get started.</p>";
         const clientName = id => { const client=clients.find(c=>c.id===id); return client ? (client.company || client.name) : "—"; };
@@ -847,7 +853,7 @@ dialog::backdrop { background: rgba(13,21,39,.5); backdrop-filter: blur(4px); }
         $("#projects-body").innerHTML=projectsShown.map(p=>'<tr><td><strong>'+esc(p.name)+'</strong><small>'+esc(p.description)+'</small></td><td>'+esc(clientName(p.client_id))+'</td><td>'+statusControl("projects",p.id,p.status,["discovery","planning","in_progress","on_hold","completed","cancelled"].map(value=>({value,label:value.replace(/_/g," ")})),active("projects"))+'</td><td>'+esc(p.due_date||"—")+'</td><td>'+rowActions("projects",p.id,active("projects"))+'</td></tr>').join("")||'<tr><td colspan="5" class="empty">No matching projects.</td></tr>';
         $("#proposals-body").innerHTML=proposalsShown.map(p=>'<tr><td><strong>'+esc(p.title)+'</strong></td><td>'+esc(clientName(p.client_id))+'</td><td>'+money(p.amount_cents,p.currency)+'</td><td>'+statusControl("proposals",p.id,p.status,["draft","sent","accepted","rejected"].map(value=>({value,label:value})),active("proposals"))+'</td><td>'+new Date(p.created_at).toLocaleDateString()+'</td><td>'+rowActions("proposals",p.id,active("proposals"))+'</td></tr>').join("")||'<tr><td colspan="6" class="empty">No matching proposals.</td></tr>';
         $("#tickets-body").innerHTML=ticketsShown.map(t=>'<tr><td><strong>'+esc(t.title)+'</strong><small>'+esc(t.body||"")+'</small></td><td>'+esc(clientName(t.client_id))+'</td><td>'+statusControl("tickets",t.id,t.priority,[{value:"low",label:"Low"},{value:"normal",label:"Normal"},{value:"high",label:"High"},{value:"urgent",label:"Urgent"}],active("tickets"))+'</td><td>'+statusControl("tickets",t.id,t.status,["open","in_progress","resolved","closed"].map(value=>({value,label:value.replace(/_/g," ")})),active("tickets"))+'</td><td>'+new Date(t.created_at).toLocaleDateString()+'</td><td>'+rowActions("tickets",t.id,active("tickets"))+'</td></tr>').join("")||'<tr><td colspan="6" class="empty">No matching support tickets.</td></tr>';
-        $("#outreach-list").innerHTML=outreach.map(m=>'<article class="panel outreach-card"><div class="card-top"><span class="tag">'+esc(m.status)+'</span><time>'+new Date(m.created_at).toLocaleDateString()+'</time></div><h3>'+esc(m.subject)+'</h3><p class="recipient">'+esc(m.recipient||"No recipient address")+'</p><pre>'+esc(m.body)+'</pre><div class="row-actions"><button data-view-record="outreach" data-record-id="'+esc(m.id)+'">View</button>'+(m.archived_at?'<button data-restore="outreach" data-record-id="'+esc(m.id)+'">Restore</button>':(m.status==="pending_review"?'<button data-edit="outreach" data-record-id="'+esc(m.id)+'">Edit</button><button data-archive="outreach" data-record-id="'+esc(m.id)+'">Archive</button>':''))+(m.status==="pending_review"&&!m.archived_at?'<button class="button" data-approve="'+m.id+'">Approve draft</button>':m.status==="approved"&&!m.archived_at?'<button class="button" data-send="'+m.id+'">Send approved email</button>':"")+'</div></article>').join("")||'<div class="panel empty">No matching drafts.</div>';
+        $("#outreach-list").innerHTML=outreach.map(m=>'<article class="panel outreach-card"><div class="card-top"><span class="tag">'+esc(m.status)+'</span>'+(m.delivery_status&&m.delivery_status!=="not_tracked"?'<span class="tag delivery-tag">Delivery: '+esc(m.delivery_status.replace(/_/g," "))+'</span>':'')+'<time>'+new Date(m.created_at).toLocaleDateString()+'</time></div><h3>'+esc(m.subject)+'</h3><p class="recipient">'+esc(m.recipient||"No recipient address")+'</p><pre>'+esc(m.body)+'</pre><div class="row-actions"><button data-view-record="outreach" data-record-id="'+esc(m.id)+'">View</button>'+(m.archived_at?'<button data-restore="outreach" data-record-id="'+esc(m.id)+'">Restore</button>':(m.status==="pending_review"?'<button data-edit="outreach" data-record-id="'+esc(m.id)+'">Edit</button><button data-archive="outreach" data-record-id="'+esc(m.id)+'">Archive</button>':''))+(m.status==="pending_review"&&!m.archived_at?'<button class="button" data-approve="'+m.id+'">Approve draft</button>':(m.status==="approved"||m.status==="send_failed")&&!m.archived_at?'<button class="button" data-send="'+m.id+'">'+(m.status==="send_failed"?"Retry send":"Send approved email")+'</button>':"")+'</div></article>').join("")||'<div class="panel empty">No matching drafts.</div>';
       } catch(e) { toast(e.message); }
     }
     const viewTitles={overview:"Overview",leads:"Leads",clients:"Clients",projects:"Projects",proposals:"Proposals",outreach:"Outreach review",srs:"SRS generator",tickets:"Support tickets"};
@@ -875,6 +881,14 @@ dialog::backdrop { background: rgba(13,21,39,.5); backdrop-filter: blur(4px); }
     }));
     document.querySelectorAll("[id^='archive-'],[id^='status-']").forEach(control=>control.addEventListener("change",load));
     $("#record-detail-close").addEventListener("click",()=>$("#record-detail").close());
+    $("#email-health-check").addEventListener("click",async()=>{
+      try {
+        const health=await api("/api/email/health");
+        state.emailHealth=health;
+        $("#email-health-text").textContent=health.message+" ("+health.status.replace(/_/g," ")+")";
+        toast(health.domain_verified?"Sender domain verified":health.message);
+      } catch(err) { toast(err.message); }
+    });
     $("#discover-form").addEventListener("submit",async e=>{
       e.preventDefault(); const data=Object.fromEntries(new FormData(e.target));
       try {
@@ -888,7 +902,7 @@ dialog::backdrop { background: rgba(13,21,39,.5); backdrop-filter: blur(4px); }
         if(b.dataset.research){await api("/api/leads/"+b.dataset.research+"/research",{method:"POST"});toast("Website research complete");await load();}
         else if(b.dataset.draft){await api("/api/outreach/drafts?lead_id="+encodeURIComponent(b.dataset.draft),{method:"POST"});toast("Draft created; nothing was sent");await load();showView("outreach");}
         else if(b.dataset.approve){await api("/api/outreach/"+b.dataset.approve+"/approve",{method:"POST"});toast("Draft approved");await load();}
-        else if(b.dataset.send){await api("/api/outreach/"+b.dataset.send+"/send",{method:"POST"});toast("Email sent");await load();}
+        else if(b.dataset.send){await api("/api/outreach/"+b.dataset.send+"/send",{method:"POST"});toast("Email accepted by provider; delivery updates will follow.");await load();}
         else if(b.dataset.viewRecord){showRecordDetails(b.dataset.viewRecord,b.dataset.recordId);}
         else if(b.dataset.edit){editRecord(b.dataset.edit,b.dataset.recordId);}
         else if(b.dataset.archive){
