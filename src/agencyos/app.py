@@ -128,6 +128,7 @@ class TicketCreate(BaseModel):
     client_id: str | None = None
     title: str = Field(min_length=1, max_length=180)
     body: str = Field(default="", max_length=10000)
+    status: str = "open"
     priority: str = "normal"
 
 
