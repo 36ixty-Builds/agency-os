@@ -653,6 +653,12 @@ dialog::backdrop { background: rgba(13,21,39,.5); backdrop-filter: blur(4px); }
 .priority.high { background: #fff3df; color: #a96b16; }
 .priority.urgent { background: #fff0ef; color: #c45151; }
 .priority.normal { background: #eef3ff; color: #5367bd; }
+
+.collection-tools{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 14px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--surface);box-shadow:var(--shadow-soft)}
+.collection-tools input{flex:1 1 240px;min-width:180px;min-height:38px;padding:8px 11px;font-size:12px}
+.collection-tools select{min-height:38px;padding:8px 10px;font-size:11px;color:var(--ink-soft)}
+.detail-list{display:grid;grid-template-columns:140px minmax(0,1fr);gap:10px 16px;margin:0}.detail-list dt{font-size:11px;font-weight:750;color:var(--muted);text-transform:capitalize}.detail-list dd{margin:0;font-size:12px;color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere}.row-actions{white-space:nowrap}.row-actions button{margin:2px}
+@media(max-width:760px){.collection-tools{align-items:stretch}.collection-tools input,.collection-tools select{width:100%;flex:1 1 100%}.detail-list{grid-template-columns:1fr;gap:4px}.detail-list dd{margin-bottom:10px}}
 </style>
 </head>
 <body>
@@ -684,6 +690,7 @@ dialog::backdrop { background: rgba(13,21,39,.5); backdrop-filter: blur(4px); }
     </section>
     <section id="view-leads" class="view">
       <div class="section-head"><div><div class="eyebrow">PIPELINE</div><h2>Prospects</h2><p>Discover and qualify businesses in your target markets.</p></div><button class="button" id="new-lead">＋ Add lead</button></div>
+      <div class="collection-tools"><input id="search-leads" type="search" placeholder="Search leads, company, email or location" aria-label="Search leads"><select id="archive-leads" aria-label="Lead archive view"><option value="false">Active leads</option><option value="true">Archived leads</option></select><select id="status-leads" aria-label="Filter lead priority"><option value="">All priorities</option><option value="HOT">Hot</option><option value="WARM">Warm</option><option value="LOW">Low</option></select></div>
       <form id="discover-form" class="panel form-row" aria-label="Discover businesses">
         <div class="form-intro"><strong>Discover businesses</strong><span>OpenStreetMap · local and global regions</span></div>
         <input name="city" placeholder="City or region" required><input name="country" placeholder="Country" required>
@@ -694,18 +701,22 @@ dialog::backdrop { background: rgba(13,21,39,.5); backdrop-filter: blur(4px); }
     </section>
     <section id="view-clients" class="view">
       <div class="section-head"><div><div class="eyebrow">RELATIONSHIPS</div><h2>Clients</h2><p>Keep contacts and account status in one place.</p></div><button class="button" id="new-client">＋ Add client</button></div>
-      <div class="panel table-panel"><div class="table-wrap"><table><thead><tr><th>Name</th><th>Company</th><th>Email</th><th>Status</th></tr></thead><tbody id="clients-body"></tbody></table></div></div>
+      <div class="collection-tools"><input id="search-clients" type="search" placeholder="Search clients, company, email or phone" aria-label="Search clients"><select id="archive-clients" aria-label="Client archive view"><option value="false">Active clients</option><option value="true">Archived clients</option></select><select id="status-clients" aria-label="Filter client status"><option value="">All statuses</option><option value="prospect">Prospect</option><option value="active">Active</option><option value="inactive">Inactive</option><option value="former">Former</option></select></div>
+      <div class="panel table-panel"><div class="table-wrap"><table><thead><tr><th>Name</th><th>Company</th><th>Email</th><th>Status</th><th>Actions</th></tr></thead><tbody id="clients-body"></tbody></table></div></div>
     </section>
     <section id="view-projects" class="view">
       <div class="section-head"><div><div class="eyebrow">DELIVERY</div><h2>Projects</h2><p>Track active work and upcoming delivery.</p></div><button class="button" id="new-project">＋ New project</button></div>
-      <div class="panel table-panel"><div class="table-wrap"><table><thead><tr><th>Project</th><th>Client</th><th>Status</th><th>Due date</th></tr></thead><tbody id="projects-body"></tbody></table></div></div>
+      <div class="collection-tools"><input id="search-projects" type="search" placeholder="Search projects or descriptions" aria-label="Search projects"><select id="archive-projects" aria-label="Project archive view"><option value="false">Active projects</option><option value="true">Archived projects</option></select><select id="status-projects" aria-label="Filter project status"><option value="">All statuses</option><option value="discovery">Discovery</option><option value="planning">Planning</option><option value="in_progress">In progress</option><option value="on_hold">On hold</option><option value="completed">Completed</option><option value="cancelled">Cancelled</option></select></div>
+      <div class="panel table-panel"><div class="table-wrap"><table><thead><tr><th>Project</th><th>Client</th><th>Status</th><th>Due date</th><th>Actions</th></tr></thead><tbody id="projects-body"></tbody></table></div></div>
     </section>
     <section id="view-proposals" class="view">
       <div class="section-head"><div><div class="eyebrow">COMMERCIAL</div><h2>Proposals</h2><p>Prepare and track client proposals.</p></div><button class="button" id="new-proposal">＋ New proposal</button></div>
-      <div class="panel table-panel"><div class="table-wrap"><table><thead><tr><th>Proposal</th><th>Client</th><th>Value</th><th>Status</th><th>Created</th></tr></thead><tbody id="proposals-body"></tbody></table></div></div>
+      <div class="collection-tools"><input id="search-proposals" type="search" placeholder="Search proposals, scope or content" aria-label="Search proposals"><select id="archive-proposals" aria-label="Proposal archive view"><option value="false">Active proposals</option><option value="true">Archived proposals</option></select><select id="status-proposals" aria-label="Filter proposal status"><option value="">All statuses</option><option value="draft">Draft</option><option value="sent">Sent</option><option value="accepted">Accepted</option><option value="rejected">Rejected</option></select></div>
+      <div class="panel table-panel"><div class="table-wrap"><table><thead><tr><th>Proposal</th><th>Client</th><th>Value</th><th>Status</th><th>Created</th><th>Actions</th></tr></thead><tbody id="proposals-body"></tbody></table></div></div>
     </section>
     <section id="view-outreach" class="view">
       <div class="section-head"><div><div class="eyebrow">HUMAN APPROVAL</div><h2>Outreach review</h2><p>Nothing is sent until you approve it.</p></div></div>
+      <div class="collection-tools"><input id="search-outreach" type="search" placeholder="Search drafts, recipients or subject" aria-label="Search outreach"><select id="archive-outreach" aria-label="Outreach archive view"><option value="false">Active drafts</option><option value="true">Archived drafts</option></select></div>
       <div id="outreach-list" class="card-grid"></div>
     </section>
     <section id="view-srs" class="view">
@@ -724,9 +735,11 @@ dialog::backdrop { background: rgba(13,21,39,.5); backdrop-filter: blur(4px); }
     </section>
     <section id="view-tickets" class="view">
       <div class="section-head"><div><div class="eyebrow">CLIENT SUPPORT</div><h2>Support tickets</h2><p>Record client issues, requests and follow-up work.</p></div><button class="button" id="new-ticket">＋ New ticket</button></div>
-      <div class="panel table-panel"><div class="table-wrap"><table><thead><tr><th>Ticket</th><th>Client</th><th>Priority</th><th>Status</th><th>Created</th></tr></thead><tbody id="tickets-body"></tbody></table></div></div>
+      <div class="collection-tools"><input id="search-tickets" type="search" placeholder="Search tickets, descriptions or priority" aria-label="Search tickets"><select id="archive-tickets" aria-label="Ticket archive view"><option value="false">Active tickets</option><option value="true">Archived tickets</option></select><select id="status-tickets" aria-label="Filter ticket status"><option value="">All statuses</option><option value="open">Open</option><option value="in_progress">In progress</option><option value="resolved">Resolved</option><option value="closed">Closed</option></select></div>
+      <div class="panel table-panel"><div class="table-wrap"><table><thead><tr><th>Ticket</th><th>Client</th><th>Priority</th><th>Status</th><th>Created</th><th>Actions</th></tr></thead><tbody id="tickets-body"></tbody></table></div></div>
     </section>
-    <div id="toast" role="status" aria-live="polite"></div>
+    <dialog id="record-detail"><div class="modal-card"><div class="modal-head"><h2 id="record-detail-title">Record details</h2><button class="button button-quiet" type="button" id="record-detail-close">Close</button></div><dl id="record-detail-fields" class="detail-list"></dl></div></dialog>
+  <div id="toast" role="status" aria-live="polite"></div>
   </main>
   <dialog id="modal"><form method="dialog" class="modal-card" id="modal-form"><div class="modal-head"><h2 id="modal-title">Create record</h2><button class="button button-quiet" value="cancel" aria-label="Close">✕</button></div><div id="modal-fields"></div><div class="modal-actions"><button class="button button-quiet" value="cancel">Cancel</button><button class="button" id="modal-save" value="default">Save</button></div></form></dialog>
   <script>
