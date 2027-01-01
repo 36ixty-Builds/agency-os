@@ -1,0 +1,12 @@
+alter table public.leads add column if not exists archived_at timestamptz;
+alter table public.clients add column if not exists archived_at timestamptz;
+alter table public.projects add column if not exists archived_at timestamptz;
+alter table public.proposals add column if not exists archived_at timestamptz;
+alter table public.outreach_messages add column if not exists archived_at timestamptz;
+alter table public.support_tickets add column if not exists archived_at timestamptz;
+create index if not exists leads_archived_created_idx on public.leads (archived_at, created_at desc);
+create index if not exists clients_archived_created_idx on public.clients (archived_at, created_at desc);
+create index if not exists projects_archived_created_idx on public.projects (archived_at, created_at desc);
+create index if not exists proposals_archived_created_idx on public.proposals (archived_at, created_at desc);
+create index if not exists outreach_archived_created_idx on public.outreach_messages (archived_at, created_at desc);
+create index if not exists tickets_archived_created_idx on public.support_tickets (archived_at, created_at desc);
