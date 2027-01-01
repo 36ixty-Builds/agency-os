@@ -467,8 +467,9 @@ def dashboard(_: str = Depends(require_auth), db: Database = Depends(database)):
 
 
 @app.get("/api/leads")
-def list_leads(limit: int = 100, _: str = Depends(require_auth), db: Database = Depends(database)):
-    return db.list("leads", limit=limit)
+def list_leads(limit: int = 100, q: str | None = None, archived: bool = False,
+               _: str = Depends(require_auth), db: Database = Depends(database)):
+    return db.list("leads", limit=limit, query=q, archived=archived)
 
 
 @app.post("/api/leads", status_code=201)
@@ -498,6 +499,22 @@ async def discover_leads(
     log_activity(db, "leads_discovered", f"Imported {len(saved)} OSM prospects for {payload.city}.")
     return {"count": len(saved), "leads": saved}
 
+
+@app.patch("/api/leads/{lead_id}")
+def update_lead(lead_id: str, payload: LeadUpdate, _: str = Depends(require_auth),
+                db: Database = Depends(database)):
+    return update_managed_record(db, "leads", lead_id, payload.model_dump(exclude_unset=True),
+                                 required_fields=("name",), activity_kind="lead_updated", label="lead")
+
+
+@app.post("/api/leads/{lead_id}/archive")
+def archive_lead(lead_id: str, _: str = Depends(require_auth), db: Database = Depends(database)):
+    return set_record_archived(db, "leads", lead_id, True)
+
+
+@app.post("/api/leads/{lead_id}/restore")
+def restore_lead(lead_id: str, _: str = Depends(require_auth), db: Database = Depends(database)):
+    return set_record_archived(db, "leads", lead_id, False)
 
 @app.post("/api/leads/{lead_id}/research")
 async def research_lead(
@@ -542,8 +559,35 @@ def create_outreach_draft(
 
 
 @app.get("/api/outreach")
-def list_outreach(_: str = Depends(require_auth), db: Database = Depends(database)):
-    return db.list("outreach_messages")
+def list_outreach(limit: int = 100, q: str | None = None, archived: bool = False,
+                  _: str = Depends(require_auth), db: Database = Depends(database)):
+    return db.list("outreach_messages", limit=limit, query=q, archived=archived)
+
+
+@app.patch("/api/outreach/{message_id}")
+def update_outreach(message_id: str, payload: OutreachUpdate, _: str = Depends(require_auth),
+                    db: Database = Depends(database)):
+    message = db.get("outreach_messages", message_id)
+    if not message or message.get("archived_at"):
+        raise HTTPException(status_code=404, detail="Active draft not found.")
+    if message.get("status") != "pending_review":
+        raise HTTPException(status_code=409, detail="Only drafts awaiting review can be edited.")
+    return update_managed_record(db, "outreach_messages", message_id, payload.model_dump(exclude_unset=True),
+                                 required_fields=("subject", "body"),
+                                 activity_kind="outreach_updated", label="outreach draft")
+
+
+@app.post("/api/outreach/{message_id}/archive")
+def archive_outreach(message_id: str, _: str = Depends(require_auth), db: Database = Depends(database)):
+    message = db.get("outreach_messages", message_id)
+    if message and message.get("status") == "sent":
+        raise HTTPException(status_code=409, detail="Sent messages cannot be archived from this screen.")
+    return set_record_archived(db, "outreach_messages", message_id, True)
+
+
+@app.post("/api/outreach/{message_id}/restore")
+def restore_outreach(message_id: str, _: str = Depends(require_auth), db: Database = Depends(database)):
+    return set_record_archived(db, "outreach_messages", message_id, False)
 
 
 @app.post("/api/outreach/{message_id}/approve")
@@ -614,8 +658,26 @@ async def send_outreach(message_id: str, _: str = Depends(require_auth),
 
 
 @app.get("/api/clients")
-def list_clients(_: str = Depends(require_auth), db: Database = Depends(database)):
-    return db.list("clients")
+def list_clients(limit: int = 100, q: str | None = None, archived: bool = False,
+                 _: str = Depends(require_auth), db: Database = Depends(database)):
+    return db.list("clients", limit=limit, query=q, archived=archived)
+
+
+@app.patch("/api/clients/{client_id}")
+def update_client(client_id: str, payload: ClientUpdate, _: str = Depends(require_auth),
+                  db: Database = Depends(database)):
+    return update_managed_record(db, "clients", client_id, payload.model_dump(exclude_unset=True),
+                                 required_fields=("name",), activity_kind="client_updated", label="client")
+
+
+@app.post("/api/clients/{client_id}/archive")
+def archive_client(client_id: str, _: str = Depends(require_auth), db: Database = Depends(database)):
+    return set_record_archived(db, "clients", client_id, True)
+
+
+@app.post("/api/clients/{client_id}/restore")
+def restore_client(client_id: str, _: str = Depends(require_auth), db: Database = Depends(database)):
+    return set_record_archived(db, "clients", client_id, False)
 
 
 @app.post("/api/clients", status_code=201)
