@@ -688,8 +688,26 @@ def create_client(payload: ClientCreate, _: str = Depends(require_auth), db: Dat
 
 
 @app.get("/api/projects")
-def list_projects(_: str = Depends(require_auth), db: Database = Depends(database)):
-    return db.list("projects")
+def list_projects(limit: int = 100, q: str | None = None, archived: bool = False,
+                  _: str = Depends(require_auth), db: Database = Depends(database)):
+    return db.list("projects", limit=limit, query=q, archived=archived)
+
+
+@app.patch("/api/projects/{project_id}")
+def update_project(project_id: str, payload: ProjectUpdate, _: str = Depends(require_auth),
+                   db: Database = Depends(database)):
+    return update_managed_record(db, "projects", project_id, payload.model_dump(exclude_unset=True),
+                                 required_fields=("name",), activity_kind="project_updated", label="project")
+
+
+@app.post("/api/projects/{project_id}/archive")
+def archive_project(project_id: str, _: str = Depends(require_auth), db: Database = Depends(database)):
+    return set_record_archived(db, "projects", project_id, True)
+
+
+@app.post("/api/projects/{project_id}/restore")
+def restore_project(project_id: str, _: str = Depends(require_auth), db: Database = Depends(database)):
+    return set_record_archived(db, "projects", project_id, False)
 
 
 @app.post("/api/projects", status_code=201)
@@ -702,8 +720,29 @@ def create_project(payload: ProjectCreate, _: str = Depends(require_auth), db: D
 
 
 @app.get("/api/proposals")
-def list_proposals(_: str = Depends(require_auth), db: Database = Depends(database)):
-    return db.list("proposals")
+def list_proposals(limit: int = 100, q: str | None = None, archived: bool = False,
+                   _: str = Depends(require_auth), db: Database = Depends(database)):
+    return db.list("proposals", limit=limit, query=q, archived=archived)
+
+
+@app.patch("/api/proposals/{proposal_id}")
+def update_proposal(proposal_id: str, payload: ProposalUpdate, _: str = Depends(require_auth),
+                    db: Database = Depends(database)):
+    changes = payload.model_dump(exclude_unset=True)
+    if "currency" in changes and changes["currency"] is not None:
+        changes["currency"] = changes["currency"].upper()
+    return update_managed_record(db, "proposals", proposal_id, changes,
+                                 required_fields=("title",), activity_kind="proposal_updated", label="proposal")
+
+
+@app.post("/api/proposals/{proposal_id}/archive")
+def archive_proposal(proposal_id: str, _: str = Depends(require_auth), db: Database = Depends(database)):
+    return set_record_archived(db, "proposals", proposal_id, True)
+
+
+@app.post("/api/proposals/{proposal_id}/restore")
+def restore_proposal(proposal_id: str, _: str = Depends(require_auth), db: Database = Depends(database)):
+    return set_record_archived(db, "proposals", proposal_id, False)
 
 
 @app.post("/api/proposals", status_code=201)
@@ -723,13 +762,32 @@ def srs(payload: SRSRequest, _: str = Depends(require_auth)):
 
 
 @app.get("/api/activity")
-def list_activities(_: str = Depends(require_auth), db: Database = Depends(database)):
-    return db.list("activities")
+def list_activities(limit: int = 100, q: str | None = None,
+                    _: str = Depends(require_auth), db: Database = Depends(database)):
+    return db.list("activities", limit=limit, query=q)
 
 
 @app.get("/api/tickets")
-def list_tickets(_: str = Depends(require_auth), db: Database = Depends(database)):
-    return db.list("support_tickets")
+def list_tickets(limit: int = 100, q: str | None = None, archived: bool = False,
+                 _: str = Depends(require_auth), db: Database = Depends(database)):
+    return db.list("support_tickets", limit=limit, query=q, archived=archived)
+
+
+@app.patch("/api/tickets/{ticket_id}")
+def update_ticket(ticket_id: str, payload: TicketUpdate, _: str = Depends(require_auth),
+                  db: Database = Depends(database)):
+    return update_managed_record(db, "support_tickets", ticket_id, payload.model_dump(exclude_unset=True),
+                                 required_fields=("title",), activity_kind="ticket_updated", label="support ticket")
+
+
+@app.post("/api/tickets/{ticket_id}/archive")
+def archive_ticket(ticket_id: str, _: str = Depends(require_auth), db: Database = Depends(database)):
+    return set_record_archived(db, "support_tickets", ticket_id, True)
+
+
+@app.post("/api/tickets/{ticket_id}/restore")
+def restore_ticket(ticket_id: str, _: str = Depends(require_auth), db: Database = Depends(database)):
+    return set_record_archived(db, "support_tickets", ticket_id, False)
 
 
 @app.post("/api/tickets", status_code=201)
