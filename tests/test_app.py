@@ -322,6 +322,106 @@ def test_email_health_never_returns_secret_values(monkeypatch, tmp_path) -> None
     assert "api_key" not in result
 
 
+def test_gmail_api_sends_approved_outreach_and_health_hides_secrets(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("AGENCYOS_PASSWORD", "test-password")
+    monkeypatch.setenv("AGENCYOS_USERNAME", "admin")
+    monkeypatch.setenv("AGENCYOS_DB_PATH", str(tmp_path / "agencyos.db"))
+    monkeypatch.setenv("GMAIL_CLIENT_ID", "test-client-id")
+    monkeypatch.setenv("GMAIL_CLIENT_SECRET", "test-client-secret")
+    monkeypatch.setenv("GMAIL_REFRESH_TOKEN", "test-refresh-token")
+    monkeypatch.setenv("EMAIL_FROM", "AgencyOS <thatkat6ixty@gmail.com>")
+    monkeypatch.delenv("RESEND_API_KEY", raising=False)
+    monkeypatch.delenv("SMTP_HOST", raising=False)
+    monkeypatch.delenv("SUPABASE_URL", raising=False)
+    monkeypatch.delenv("SUPABASE_SERVICE_ROLE_KEY", raising=False)
+
+    class FakeResponse:
+        def __init__(self, status_code: int, data: dict | None = None):
+            self.status_code = status_code
+            self._data = data or {}
+
+        def json(self):
+            return self._data
+
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                import httpx
+                raise httpx.HTTPStatusError("provider error", request=None, response=None)
+
+    class FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def post(self, url, *args, **kwargs):
+            if url == "https://oauth2.googleapis.com/token":
+                assert kwargs["data"]["client_id"] == "test-client-id"
+                assert kwargs["data"]["client_secret"] == "test-client-secret"
+                assert kwargs["data"]["refresh_token"] == "test-refresh-token"
+                return FakeResponse(200, {"access_token": "short-lived-access-token"})
+            assert url == "https://gmail.googleapis.com/gmail/v1/users/me/messages/send"
+            assert kwargs["headers"]["Authorization"] == "Bearer short-lived-access-token"
+            raw = kwargs["json"]["raw"]
+            decoded = base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4))
+            assert b"From: AgencyOS <thatkat6ixty@gmail.com>" in decoded
+            assert b"To: prospect@example.test" in decoded
+            assert b"Subject:" in decoded
+            assert b"Would it be useful" in decoded
+            return FakeResponse(200, {"id": "gmail-message-123", "threadId": "gmail-thread-123"})
+
+    monkeypatch.setattr("agencyos.app.httpx.AsyncClient", FakeAsyncClient)
+    auth = ("admin", "test-password")
+
+    with TestClient(app) as client:
+        lead = client.post("/api/leads", auth=auth, json={
+            "name": "Gmail Prospect", "email": "prospect@example.test"
+        }).json()
+        draft = client.post("/api/outreach/drafts", auth=auth, params={"lead_id": lead["id"]}).json()
+        assert client.post(f"/api/outreach/{draft['id']}/approve", auth=auth).status_code == 200
+        health = client.get("/api/email/health", auth=auth)
+        sent = client.post(f"/api/outreach/{draft['id']}/send", auth=auth)
+
+    assert health.status_code == 200
+    assert health.json()["provider"] == "gmail"
+    assert health.json()["status"] == "connected"
+    assert "test-client-secret" not in health.text
+    assert "test-refresh-token" not in health.text
+    assert sent.status_code == 200
+    assert sent.json()["provider_message_id"] == "gmail-message-123"
+    assert sent.json()["status"] == "sent"
+    assert sent.json()["delivery_status"] == "sent"
+
+
+def test_gmail_partial_configuration_blocks_sending(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("AGENCYOS_PASSWORD", "test-password")
+    monkeypatch.setenv("AGENCYOS_USERNAME", "admin")
+    monkeypatch.setenv("AGENCYOS_DB_PATH", str(tmp_path / "agencyos.db"))
+    monkeypatch.setenv("GMAIL_CLIENT_ID", "test-client-id")
+    monkeypatch.delenv("GMAIL_CLIENT_SECRET", raising=False)
+    monkeypatch.delenv("GMAIL_REFRESH_TOKEN", raising=False)
+    monkeypatch.delenv("RESEND_API_KEY", raising=False)
+    monkeypatch.delenv("SMTP_HOST", raising=False)
+    monkeypatch.delenv("SUPABASE_URL", raising=False)
+    monkeypatch.delenv("SUPABASE_SERVICE_ROLE_KEY", raising=False)
+
+    with TestClient(app) as client:
+        lead = client.post("/api/leads", auth=("admin", "test-password"), json={
+            "name": "Incomplete Gmail Prospect", "email": "prospect@example.test"
+        }).json()
+        draft = client.post("/api/outreach/drafts", auth=("admin", "test-password"),
+                            params={"lead_id": lead["id"]}).json()
+        client.post(f"/api/outreach/{draft['id']}/approve", auth=("admin", "test-password"))
+        response = client.post(f"/api/outreach/{draft['id']}/send", auth=("admin", "test-password"))
+
+    assert response.status_code == 503
+    assert "GMAIL_CLIENT_SECRET" in response.json()["detail"]
+
+
 def test_resend_webhook_signature_dedupes_and_updates_delivery(monkeypatch, tmp_path) -> None:
     monkeypatch.setenv("AGENCYOS_PASSWORD", "test-password")
     monkeypatch.setenv("AGENCYOS_USERNAME", "admin")
