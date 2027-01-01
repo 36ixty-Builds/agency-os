@@ -55,7 +55,7 @@ async def security_headers(request: Request, call_next):
         response.headers.setdefault(name, value)
     if request.url.scheme == "https" or request.headers.get("x-forwarded-proto", "").lower() == "https":
         response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
-    if request.url.path == "/" or request.url.path.startswith("/api/"):
+    if request.url.path in {"/", "/health"} or request.url.path.startswith("/api/"):
         response.headers["Cache-Control"] = "no-store"
     return response
 basic_auth = HTTPBasic(auto_error=False)
