@@ -420,3 +420,60 @@ def test_resend_send_blocks_public_mailbox_sender(monkeypatch, tmp_path) -> None
     assert blocked.status_code == 503
     assert "domain you control" in blocked.json()["detail"]
     assert current["status"] == "approved"
+
+
+
+def test_sending_only_resend_key_uses_explicit_domain_approval(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("AGENCYOS_PASSWORD", "test-password")
+    monkeypatch.setenv("AGENCYOS_USERNAME", "admin")
+    monkeypatch.setenv("AGENCYOS_DB_PATH", str(tmp_path / "agencyos.db"))
+    monkeypatch.setenv("RESEND_API_KEY", "sending-only-key")
+    monkeypatch.setenv("EMAIL_FROM", "AgencyOS <hello@verified.example>")
+    monkeypatch.setenv("RESEND_VERIFIED_DOMAIN", "verified.example")
+    monkeypatch.delenv("SUPABASE_URL", raising=False)
+    monkeypatch.delenv("SUPABASE_SERVICE_ROLE_KEY", raising=False)
+
+    class FakeResponse:
+        def __init__(self, status_code: int, data: dict | None = None):
+            self.status_code = status_code
+            self._data = data or {}
+
+        def json(self):
+            return self._data
+
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                import httpx
+                raise httpx.HTTPStatusError("provider error", request=None, response=None)
+
+    class FakeAsyncClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def get(self, *args, **kwargs):
+            return FakeResponse(401, {"message": "restricted_api_key"})
+
+        async def post(self, *args, **kwargs):
+            assert kwargs["headers"]["Idempotency-Key"].startswith("agencyos-outreach-")
+            return FakeResponse(200, {"id": "resend-message-sending-only"})
+
+    monkeypatch.setattr("agencyos.app.httpx.AsyncClient", FakeAsyncClient)
+    auth = ("admin", "test-password")
+
+    with TestClient(app) as client:
+        lead = client.post("/api/leads", auth=auth, json={
+            "name": "Verified Sender Prospect", "email": "prospect@example.test"
+        }).json()
+        draft = client.post("/api/outreach/drafts", auth=auth, params={"lead_id": lead["id"]}).json()
+        assert client.post(f"/api/outreach/{draft['id']}/approve", auth=auth).status_code == 200
+        health = client.get("/api/email/health", auth=auth)
+        sent = client.post(f"/api/outreach/{draft['id']}/send", auth=auth)
+
+    assert health.status_code == 200
+    assert health.json()["status"] == "verified_by_configuration"
+    assert sent.status_code == 200
+    assert sent.json()["provider_message_id"] == "resend-message-sending-only"
+    assert sent.json()["delivery_status"] == "sent"
