@@ -937,23 +937,28 @@ dialog::backdrop { background: rgba(13,21,39,.5); backdrop-filter: blur(4px); }
     ],d=>api("/api/leads",{method:"POST",body:JSON.stringify(d)}));
     $("#new-client").onclick=()=>openModal("Add client",[
       {name:"name",label:"Contact name",required:true},{name:"company",label:"Company"},
-      {name:"email",label:"Email"},{name:"phone",label:"Phone"}
+      {name:"email",label:"Email"},{name:"phone",label:"Phone"},
+      {name:"status",label:"Account status",type:"select",options:["prospect","active","inactive","former"].map(value=>({value,label:value}))}
     ],d=>api("/api/clients",{method:"POST",body:JSON.stringify(d)}));
     const clientSelectOptions=()=>[{value:"",label:"No linked client"},...state.clients.map(c=>({value:c.id,label:(c.company?c.company+" — ":"")+c.name}))];
     $("#new-project").onclick=()=>openModal("New project",[
       {name:"name",label:"Project name",required:true},{name:"client_id",label:"Link to client",type:"select",options:clientSelectOptions()},
       {name:"description",label:"Description",type:"textarea"},
-      {name:"status",label:"Status",placeholder:"discovery"},{name:"due_date",label:"Due date",type:"date"}
+      {name:"status",label:"Status",type:"select",options:["discovery","planning","in_progress","on_hold","completed","cancelled"].map(value=>({value,label:value.replace(/_/g," ")}))},
+      {name:"due_date",label:"Due date",type:"date"}
     ],d=>api("/api/projects",{method:"POST",body:JSON.stringify({...d,client_id:d.client_id||null,status:d.status||"discovery"})}));
     $("#new-proposal").onclick=()=>openModal("New proposal",[
       {name:"title",label:"Title",required:true},{name:"client_id",label:"Link to client",type:"select",options:clientSelectOptions()},
       {name:"amount_cents",label:"Amount in cents",type:"number",min:0},
-      {name:"currency",label:"Currency code",placeholder:"USD"},{name:"scope",label:"Scope",type:"textarea"}
+      {name:"currency",label:"Currency code",placeholder:"USD"},
+      {name:"status",label:"Proposal status",type:"select",options:["draft","sent","accepted","rejected"].map(value=>({value,label:value}))},
+      {name:"scope",label:"Scope",type:"textarea"}
     ],d=>api("/api/proposals",{method:"POST",body:JSON.stringify({...d,client_id:d.client_id||null,amount_cents:Number(d.amount_cents||0),currency:(d.currency||"USD").toUpperCase()})}));
     $("#new-ticket").onclick=()=>openModal("Create support ticket",[
       {name:"client_id",label:"Client",type:"select",options:clientSelectOptions()},
       {name:"title",label:"Ticket title",required:true},{name:"body",label:"Description",type:"textarea"},
-      {name:"priority",label:"Priority",type:"select",options:[{value:"low",label:"Low"},{value:"normal",label:"Normal"},{value:"high",label:"High"},{value:"urgent",label:"Urgent"}]}
+      {name:"priority",label:"Priority",type:"select",options:[{value:"low",label:"Low"},{value:"normal",label:"Normal"},{value:"high",label:"High"},{value:"urgent",label:"Urgent"}]},
+      {name:"status",label:"Ticket status",type:"select",options:["open","in_progress","resolved","closed"].map(value=>({value,label:value.replace(/_/g," ")}))}
     ],d=>api("/api/tickets",{method:"POST",body:JSON.stringify({...d,client_id:d.client_id||null,priority:d.priority||"normal"})}));
     $("#srs-form").addEventListener("submit",async e=>{
       e.preventDefault(); const fd=Object.fromEntries(new FormData(e.target));
