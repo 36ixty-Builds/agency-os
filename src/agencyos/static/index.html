@@ -838,7 +838,7 @@ dialog::backdrop { background: rgba(13,21,39,.5); backdrop-filter: blur(4px); }
         ]);
         const activity=results[0], leads=results[1], clients=results[2], projects=results[3], proposals=results[4], outreach=results[5], tickets=results[6], emailHealth=results[7];
         state.emailHealth=emailHealth;
-        $("#email-health-text").textContent=emailHealth.message+" ("+emailHealth.status.replace(/_/g," ")+")";
+        $("#email-health-text").textContent=emailHealth.message+" ("+emailHealth.status.replace(/_/g," ")+"). Delivery webhook secret: "+(emailHealth.webhook_configured?"configured":"not configured")+".";
         state.leads=leads; state.clients=clients; state.projects=projects; state.proposals=proposals; state.outreach=outreach; state.tickets=tickets;
         $("#activity").innerHTML=activity.length?activity.slice(0,8).map(a=>'<div class="activity-row"><span class="activity-icon">•</span><span>'+esc(a.message)+'</span><time>'+new Date(a.created_at).toLocaleString()+'</time></div>').join(""):"<p>No activity yet. Add a lead to get started.</p>";
         const clientName = id => { const client=clients.find(c=>c.id===id); return client ? (client.company || client.name) : "—"; };
@@ -885,7 +885,7 @@ dialog::backdrop { background: rgba(13,21,39,.5); backdrop-filter: blur(4px); }
       try {
         const health=await api("/api/email/health");
         state.emailHealth=health;
-        $("#email-health-text").textContent=health.message+" ("+health.status.replace(/_/g," ")+")";
+        $("#email-health-text").textContent=health.message+" ("+health.status.replace(/_/g," ")+"). Delivery webhook secret: "+(health.webhook_configured?"configured":"not configured")+".";
         toast(health.domain_verified?"Sender domain verified":health.message);
       } catch(err) { toast(err.message); }
     });
