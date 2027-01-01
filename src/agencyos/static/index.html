@@ -810,6 +810,7 @@ dialog::backdrop { background: rgba(13,21,39,.5); backdrop-filter: blur(4px); }
     function normaliseEditData(collection,data) {
       const result={...data};
       if("client_id" in result) result.client_id=result.client_id||null;
+      if("due_date" in result) result.due_date=result.due_date||null;
       if(collection==="proposals"){result.amount_cents=Number(result.amount_cents||0);result.currency=(result.currency||"USD").toUpperCase();}
       return result;
     }
