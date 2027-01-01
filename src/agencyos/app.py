@@ -711,6 +711,13 @@ async def send_outreach(message_id: str, _: str = Depends(require_auth),
     host = runtime_value("SMTP_HOST")
     if not api_key and (not host or runtime_value("CLOUDFLARE_WORKER", "").lower() == "true"):
         raise HTTPException(status_code=503, detail="Configure Resend before sending from the Cloudflare Worker.")
+    if api_key:
+        sender_health = await inspect_resend_sender(api_key, sender)
+        if sender_health["status"] != "verified":
+            raise HTTPException(
+                status_code=503,
+                detail="Email sender is not ready: " + sender_health["message"],
+            )
 
     claimed = db.claim_outreach_send(message_id)
     if not claimed:
@@ -812,10 +819,7 @@ def verify_resend_signature(
     return False
 
 
-@app.get("/api/email/health")
-async def email_health(_: str = Depends(require_auth)):
-    api_key = runtime_value("RESEND_API_KEY")
-    sender = runtime_value("EMAIL_FROM")
+async def inspect_resend_sender(api_key: str, sender: str) -> dict[str, Any]:
     _, sender_address = parseaddr(sender)
     sender_domain = sender_address.rsplit("@", 1)[-1].lower() if "@" in sender_address else ""
     webhook_configured = bool(runtime_value("RESEND_WEBHOOK_SECRET"))
@@ -847,7 +851,7 @@ async def email_health(_: str = Depends(require_auth)):
         if response.status_code in {401, 403}:
             return {
                 **base, "status": "permission_limited",
-                "message": "The API key can be used for sending, but cannot inspect domain verification. Check the Resend Domains dashboard.",
+                "message": "The API key cannot inspect domain verification. Use a key with domain-read and email-send permissions, then check Resend Domains.",
             }
         response.raise_for_status()
         domains = response.json().get("data", [])
@@ -874,6 +878,14 @@ async def email_health(_: str = Depends(require_auth)):
             **base, "status": "provider_unavailable",
             "message": "Could not check Resend right now. Review the Domains page in Resend.",
         }
+
+
+@app.get("/api/email/health")
+async def email_health(_: str = Depends(require_auth)):
+    return await inspect_resend_sender(
+        runtime_value("RESEND_API_KEY"),
+        runtime_value("EMAIL_FROM"),
+    )
 
 
 @app.post("/api/webhooks/resend")
