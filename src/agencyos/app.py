@@ -402,6 +402,56 @@ def stylesheet(_: str = Depends(require_auth)) -> Response:
     return Response(css.read_text(encoding="utf-8"), media_type="text/css")
 
 
+ARCHIVABLE_TABLES = {
+    "leads", "clients", "projects", "proposals", "outreach_messages", "support_tickets"
+}
+
+
+def update_managed_record(
+    db: Database, table: str, record_id: str, changes: dict[str, Any],
+    *, required_fields: tuple[str, ...], activity_kind: str, label: str,
+) -> dict[str, Any]:
+    if not changes:
+        raise HTTPException(status_code=400, detail="Provide at least one field to update.")
+    for field in required_fields:
+        if field in changes and changes[field] is None:
+            raise HTTPException(status_code=422, detail=f"{field.replace('_', ' ').title()} cannot be empty.")
+    current = db.get(table, record_id)
+    if not current:
+        raise HTTPException(status_code=404, detail="Record not found.")
+    if current.get("archived_at"):
+        raise HTTPException(status_code=409, detail="Restore this archived record before editing it.")
+    if "client_id" in changes and changes["client_id"]:
+        client = db.get("clients", changes["client_id"])
+        if not client or client.get("archived_at"):
+            raise HTTPException(status_code=404, detail="Active client not found.")
+    if table == "leads":
+        merged = {**current, **changes}
+        score, temperature, signals = score_lead(merged)
+        changes.update({"score": score, "temperature": temperature, "signals": signals})
+    updated = db.update(table, record_id, changes)
+    if not updated:
+        raise HTTPException(status_code=404, detail="Record not found.")
+    log_activity(db, activity_kind, f"Updated {label}.", record_id)
+    return updated
+
+
+def set_record_archived(db: Database, table: str, record_id: str, archived: bool) -> dict[str, Any]:
+    if table not in ARCHIVABLE_TABLES:
+        raise HTTPException(status_code=404, detail="Record collection not found.")
+    record = db.get(table, record_id)
+    if not record:
+        raise HTTPException(status_code=404, detail="Record not found.")
+    if bool(record.get("archived_at")) == archived:
+        state = "already archived" if archived else "already active"
+        raise HTTPException(status_code=409, detail=f"Record is {state}.")
+    updated = db.update(table, record_id, {"archived_at": utc_now() if archived else None})
+    if not updated:
+        raise HTTPException(status_code=404, detail="Record not found.")
+    action = "archived" if archived else "restored"
+    log_activity(db, f"{table}_{action}", f"{action.title()} {table.replace('_', ' ')} record.", record_id)
+    return updated
+
 @app.get("/api/dashboard")
 def dashboard(_: str = Depends(require_auth), db: Database = Depends(database)):
     leads = db.list("leads")
