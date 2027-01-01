@@ -87,7 +87,7 @@ Open [http://127.0.0.1:8000](http://127.0.0.1:8000). Your browser will prompt fo
 ### 1. Set up Supabase
 
 1. Create a Supabase project in the organization and region you intend to use.
-2. In the Supabase SQL Editor, run the SQL files in `supabase/migrations/` in filename order. The initial schema is `202612310001_initial_schema.sql`; the follow-up index migration is `20270101110000_index_support_ticket_client_fk.sql`.
+2. In the Supabase SQL Editor, run the SQL files in `supabase/migrations/` in filename order. For the current production schema, the repository includes the initial schema, support-ticket index, CRM archive fields, and Resend delivery tracking migrations. The current production project has these migrations applied.
 3. Retrieve the project URL and a **server-side secret/service-role key** from the project settings.
 4. Do not expose this key in browser code, public environment variables, source control, or client-side `NEXT_PUBLIC_*` values.
 5. Keep Row Level Security enabled. The migration enables RLS and revokes access from `anon` and `authenticated`; the AgencyOS server accesses these tables with its protected server-side key.
@@ -105,9 +105,18 @@ In **GitHub → Settings → Secrets and variables → Actions**, add:
 | `AGENCYOS_USERNAME` | Yes | Admin username for the workspace |
 | `AGENCYOS_PASSWORD` | Yes | Strong admin password |
 | `RESEND_API_KEY` | No | Enable hosted email sending |
-| `EMAIL_FROM` | No | Verified sender identity |
+| `EMAIL_FROM` | No | Sender address on a domain you control, verified in Resend |
+| `RESEND_WEBHOOK_SECRET` | No | Resend webhook signing secret; required to process delivery updates |
+| `BACKUP_ENCRYPTION_KEY` | No | 64-character hex key for encrypted database backup artifacts; required by the backup workflow |
 
 The deploy workflow creates a temporary, permission-restricted secrets file on the GitHub runner, uploads these values as encrypted Worker secrets with the deployment, then removes the temporary file. Secrets are not embedded in source code or the Worker bundle.
+
+For the two new operational secrets, use the GitHub **production Environment** secrets (not repository variables):
+
+- Generate a dedicated backup key locally with `python -c "import secrets; print(secrets.token_hex(32))"`. Save it in a password manager, then add it as `BACKUP_ENCRYPTION_KEY`. Do not paste the key into chat or commit it.
+- Create a Resend webhook after deploying the endpoint described below. Copy its `whsec_...` signing secret into the GitHub production Environment as `RESEND_WEBHOOK_SECRET`, then rerun the Cloudflare deploy workflow so the Worker receives it.
+
+The `BACKUP_ENCRYPTION_KEY` is used by GitHub Actions to encrypt backup artifacts. Keep your own copy: without it, the encrypted backup cannot be restored.
 
 ### 3. Deploy to Cloudflare
 
@@ -131,6 +140,19 @@ For local mode, set these values in `.env` as required:
 
 The Cloudflare Worker uses the Supabase Data API and Resend HTTP API. SMTP mode is intended for local/self-hosted deployment.
 
+### Resend domain and delivery tracking
+
+1. Use a sender such as `AgencyOS <hello@your-owned-domain.example>`. Do not use a personal Gmail/Yahoo/Outlook address for production sending.
+2. Add the domain in the Resend Domains page and publish the SPF and DKIM records Resend supplies. Add a DMARC policy for the domain, then wait for Resend to show the domain as verified.
+3. After the Worker is deployed with `RESEND_WEBHOOK_SECRET`, create a webhook in Resend pointing to:
+
+   `https://agencyos.agencyos-36ixty.workers.dev/api/webhooks/resend`
+
+4. Subscribe to the email events `email.sent`, `email.delivery_delayed`, `email.delivered`, `email.opened`, `email.clicked`, `email.bounced`, `email.complained`, `email.failed`, and `email.suppressed`.
+5. Store the webhook's signing secret in the GitHub production Environment as `RESEND_WEBHOOK_SECRET`, then deploy again.
+
+The Outreach screen's **Check setup** control calls `GET /api/email/health`. It reports whether the API key and sender are configured and whether Resend reports the sender domain as verified. A key without domain-read permission may return `permission_limited`; in that case, verify the domain in the Resend dashboard. The Worker never returns the API key or webhook secret. A successful send records the Resend message ID; subsequent signed webhook events update delivery status.
+
 ## Security and operations
 
 - Use separate Supabase projects for staging and production.
@@ -139,8 +161,26 @@ The Cloudflare Worker uses the Supabase Data API and Resend HTTP API. SMTP mode 
 - Supabase secret/service-role keys bypass Row Level Security; keep them server-side.
 - Outreach drafts are **not sent until an authenticated admin approves and explicitly sends them**.
 - Configure a verified sender domain with SPF, DKIM, and DMARC before production email. Follow privacy, direct-marketing, anti-spam, and data-retention requirements in the countries where you operate.
+- The application sets security headers, disables interactive OpenAPI documentation in production, and uses atomic claims plus Resend idempotency keys to prevent concurrent duplicate sends.
+- Configure a long, unique admin password and enable MFA on GitHub, Cloudflare, Supabase, and Resend accounts. Restrict production environment access to the people who operate the system.
+- The app tables use server-side Supabase access only. Never add broad `anon` or `authenticated` grants or policies just to make a client-side request work.
 - The OpenStreetMap integration is intended for modest, user-triggered prospect discovery. Respect attribution and public service use policies; do not bulk scrape.
 
+## Automated backups and restore
+
+The `.github/workflows/backup-supabase.yml` workflow can be run manually and is scheduled daily at 02:00 UTC. It exports the eight AgencyOS public application tables, verifies complete pagination, compresses and encrypts the data before artifact upload, and retains the encrypted GitHub Actions artifact for 90 days. The backup includes leads, clients, projects, proposals, outreach messages, activities, support tickets, and email events. It does not include Supabase Auth users, Storage objects, database roles, or the schema itself; schema migrations are retained in this repository.
+
+Before the first run, add `BACKUP_ENCRYPTION_KEY` to the GitHub production Environment. The encrypted archive has a matching HMAC integrity file. Download and keep both files together. Store the decryption key separately in a password manager. A test run can be started from **Actions → AgencyOS encrypted Supabase backup → Run workflow**.
+
+Restore is dry-run by default. After downloading both files and preparing a target Supabase project with the repository migrations applied, set `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, and `BACKUP_ENCRYPTION_KEY` in a protected local shell and run:
+
+```bash
+python scripts/restore_supabase.py path/to/agencyos-backup.json.gz.enc
+python scripts/restore_supabase.py path/to/agencyos-backup.json.gz.enc --apply --confirm-project-ref YOUR_TARGET_PROJECT_REF
+```
+
+Restoration upserts by original record ID and never deletes rows. Restoring into the original source project is blocked unless `--allow-same-project` is explicitly added; prefer a separate recovery project and validate it before switching production traffic. Backups are encrypted, but they still contain sensitive client and prospect information.
+ 
 ## Tests and CI
 
 Run locally:
@@ -165,6 +205,8 @@ GitHub Actions runs Python compilation and route/workflow integration tests on e
 | POST | `/api/outreach/drafts?lead_id=...` | Create unsent draft |
 | POST | `/api/outreach/{id}/approve` | Approve draft |
 | POST | `/api/outreach/{id}/send` | Send approved message |
+| GET | `/api/email/health` | Check Resend configuration and sender-domain verification |
+| POST | `/api/webhooks/resend` | Receive signed Resend delivery events |
 | GET / POST | `/api/clients` | Client CRM |
 | GET / POST | `/api/projects` | Project tracking |
 | GET / POST | `/api/proposals` | Proposal tracking |
