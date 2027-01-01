@@ -87,7 +87,7 @@ Open [http://127.0.0.1:8000](http://127.0.0.1:8000). Your browser will prompt fo
 ### 1. Set up Supabase
 
 1. Create a Supabase project in the organization and region you intend to use.
-2. In the Supabase SQL Editor, run the SQL files in `supabase/migrations/` in filename order. For the current production schema, the repository includes the initial schema, support-ticket index, CRM archive fields, Resend delivery tracking, and outreach send-status migrations. The current production project has these migrations applied.
+2. In the Supabase SQL Editor, run the SQL files in `supabase/migrations/` in filename order. For the current production schema, the repository includes the initial schema, support-ticket index, CRM archive fields, Resend delivery tracking, outreach send-status, and email-events ordering migrations. The current production project has these migrations applied.
 3. Retrieve the project URL and a **server-side secret/service-role key** from the project settings.
 4. Do not expose this key in browser code, public environment variables, source control, or client-side `NEXT_PUBLIC_*` values.
 5. Keep Row Level Security enabled. The migration enables RLS and revokes access from `anon` and `authenticated`; the AgencyOS server accesses these tables with its protected server-side key.
