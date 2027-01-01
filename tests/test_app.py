@@ -1,9 +1,16 @@
 from __future__ import annotations
 
+import base64
+import hashlib
+import hmac
+import json
+import time
+
 from fastapi.testclient import TestClient
 
 from agencyos.app import app
 from agencyos.scoring import score_lead
+from agencyos.store import Database
 
 
 def test_score_prioritises_business_without_website() -> None:
@@ -279,3 +286,111 @@ def test_managed_records_support_edit_search_archive_and_restore(monkeypatch, tm
             "name": "No access"
         })
         assert forbidden.status_code == 401
+
+
+
+def test_security_headers_and_api_docs_are_disabled(monkeypatch) -> None:
+    monkeypatch.setenv("AGENCYOS_PASSWORD", "test-password")
+    monkeypatch.setenv("AGENCYOS_USERNAME", "admin")
+    with TestClient(app) as client:
+        health = client.get("/health")
+        docs = client.get("/docs")
+        schema = client.get("/openapi.json")
+    assert health.status_code == 200
+    assert health.headers["x-content-type-options"] == "nosniff"
+    assert health.headers["x-frame-options"] == "DENY"
+    assert "frame-ancestors 'none'" in health.headers["content-security-policy"]
+    assert health.headers["cache-control"] == "no-store"
+    assert docs.status_code == 404
+    assert schema.status_code == 404
+
+
+def test_email_health_never_returns_secret_values(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("AGENCYOS_PASSWORD", "test-password")
+    monkeypatch.setenv("AGENCYOS_USERNAME", "admin")
+    monkeypatch.setenv("AGENCYOS_DB_PATH", str(tmp_path / "agencyos.db"))
+    monkeypatch.delenv("SUPABASE_URL", raising=False)
+    monkeypatch.delenv("SUPABASE_SERVICE_ROLE_KEY", raising=False)
+    monkeypatch.delenv("RESEND_API_KEY", raising=False)
+    monkeypatch.delenv("EMAIL_FROM", raising=False)
+    with TestClient(app) as client:
+        response = client.get("/api/email/health", auth=("admin", "test-password"))
+    assert response.status_code == 200
+    result = response.json()
+    assert result["status"] == "not_configured"
+    assert result["api_key_configured"] is False
+    assert "api_key" not in result
+
+
+def test_resend_webhook_signature_dedupes_and_updates_delivery(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("AGENCYOS_PASSWORD", "test-password")
+    monkeypatch.setenv("AGENCYOS_USERNAME", "admin")
+    monkeypatch.setenv("AGENCYOS_DB_PATH", str(tmp_path / "agencyos.db"))
+    monkeypatch.setenv("RESEND_WEBHOOK_SECRET", "whsec_" + base64.b64encode(b"local-test-secret").decode())
+    monkeypatch.delenv("SUPABASE_URL", raising=False)
+    monkeypatch.delenv("SUPABASE_SERVICE_ROLE_KEY", raising=False)
+    auth = ("admin", "test-password")
+
+    with TestClient(app) as client:
+        lead = client.post("/api/leads", auth=auth, json={
+            "name": "Webhook Prospect", "email": "owner@example.test"
+        }).json()
+        draft = client.post("/api/outreach/drafts", auth=auth, params={"lead_id": lead["id"]}).json()
+        Database().update("outreach_messages", draft["id"], {
+            "status": "sent",
+            "provider_message_id": "resend-message-123",
+            "delivery_status": "sent",
+            "sent_at": "2027-01-01T00:00:00+00:00",
+        })
+
+        event_body = json.dumps({
+            "type": "email.delivered",
+            "data": {"email_id": "resend-message-123"},
+        }, separators=(",", ":")).encode()
+        event_id = "evt_test_delivery_123"
+        timestamp = str(int(time.time()))
+        secret_bytes = b"local-test-secret"
+        signed = f"{event_id}.{timestamp}.".encode() + event_body
+        signature = base64.b64encode(
+            hmac.new(secret_bytes, signed, hashlib.sha256).digest()
+        ).decode()
+        headers = {
+            "svix-id": event_id,
+            "svix-timestamp": timestamp,
+            "svix-signature": "v1," + signature,
+        }
+
+        accepted = client.post("/api/webhooks/resend", content=event_body, headers=headers)
+        duplicate = client.post("/api/webhooks/resend", content=event_body, headers=headers)
+        stored = Database().get("outreach_messages", draft["id"])
+
+    assert accepted.status_code == 200
+    assert accepted.json()["matched"] is True
+    assert duplicate.status_code == 200
+    assert duplicate.json()["duplicate"] is True
+    assert stored["delivery_status"] == "delivered"
+
+
+def test_outreach_send_claim_is_single_use(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("AGENCYOS_PASSWORD", "test-password")
+    monkeypatch.setenv("AGENCYOS_USERNAME", "admin")
+    monkeypatch.setenv("AGENCYOS_DB_PATH", str(tmp_path / "agencyos.db"))
+    monkeypatch.delenv("SUPABASE_URL", raising=False)
+    monkeypatch.delenv("SUPABASE_SERVICE_ROLE_KEY", raising=False)
+
+    with TestClient(app) as client:
+        lead = client.post("/api/leads", auth=("admin", "test-password"), json={
+            "name": "Atomic Send Prospect", "email": "owner@example.test"
+        }).json()
+        draft = client.post("/api/outreach/drafts", auth=("admin", "test-password"),
+                            params={"lead_id": lead["id"]}).json()
+        approved = client.post(f"/api/outreach/{draft['id']}/approve",
+                               auth=("admin", "test-password"))
+        assert approved.status_code == 200
+
+    db = Database()
+    first = db.claim_outreach_send(draft["id"])
+    second = db.claim_outreach_send(draft["id"])
+    assert first is not None
+    assert first["status"] == "sending"
+    assert second is None
