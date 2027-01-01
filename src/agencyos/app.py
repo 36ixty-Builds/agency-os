@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import base64
+import hmac
+import json
 import os
 import re
 import smtplib
+import time
 from datetime import UTC, datetime, timedelta
 from email.message import EmailMessage
+from email.utils import parseaddr
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlparse
@@ -24,7 +29,35 @@ app = FastAPI(
     title="AgencyOS",
     version="1.0.0",
     description="Open-source software agency CRM, prospecting and delivery workspace.",
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
 )
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    headers = {
+        "X-Content-Type-Options": "nosniff",
+        "X-Frame-Options": "DENY",
+        "Referrer-Policy": "no-referrer",
+        "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+        "Cross-Origin-Resource-Policy": "same-origin",
+        "Cross-Origin-Opener-Policy": "same-origin",
+        "Content-Security-Policy": (
+            "default-src 'self'; script-src 'self' 'unsafe-inline'; "
+            "style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; "
+            "form-action 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'"
+        ),
+    }
+    for name, value in headers.items():
+        response.headers.setdefault(name, value)
+    if request.url.scheme == "https" or request.headers.get("x-forwarded-proto", "").lower() == "https":
+        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+    if request.url.path == "/" or request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
 basic_auth = HTTPBasic(auto_error=False)
 
 
@@ -635,52 +668,227 @@ async def send_outreach(message_id: str, _: str = Depends(require_auth),
     message = db.get("outreach_messages", message_id)
     if not message:
         raise HTTPException(status_code=404, detail="Outreach message not found.")
-    if message["status"] != "approved" or message.get("archived_at"):
-        raise HTTPException(status_code=409, detail="Only active, approved messages can be sent.")
+    if message["status"] not in {"approved", "send_failed"} or message.get("archived_at"):
+        raise HTTPException(status_code=409, detail="Only active, approved or failed messages can be sent.")
     if not message.get("recipient"):
         raise HTTPException(status_code=422, detail="The lead has no email address.")
 
     api_key = runtime_value("RESEND_API_KEY")
-    if api_key:
-        async with httpx.AsyncClient(timeout=20) as client:
-            response = await client.post(
-                "https://api.resend.com/emails",
-                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-                json={
-                    "from": runtime_value("EMAIL_FROM", "AgencyOS <onboarding@resend.dev>"),
-                    "to": [message["recipient"]],
-                    "subject": message["subject"],
-                    "text": message["body"],
-                },
-            )
-        if response.status_code >= 400:
-            raise HTTPException(status_code=502, detail="Email provider rejected the message.")
-    else:
-        host = runtime_value("SMTP_HOST")
-        if not host:
-            raise HTTPException(status_code=503, detail="Configure Resend or SMTP before sending.")
-        if runtime_value("CLOUDFLARE_WORKER", "").lower() == "true":
-            raise HTTPException(status_code=503, detail="Use the Resend HTTP API on Cloudflare Workers.")
-        email = EmailMessage()
-        email["From"] = runtime_value("EMAIL_FROM", "")
-        email["To"] = message["recipient"]
-        email["Subject"] = message["subject"]
-        email.set_content(message["body"])
-        port = int(runtime_value("SMTP_PORT", "587"))
-        with smtplib.SMTP(host, port, timeout=15) as smtp:
-            if runtime_value("SMTP_USE_TLS", "true").lower() == "true":
-                smtp.starttls()
-            username = runtime_value("SMTP_USERNAME")
-            if username:
-                smtp.login(username, runtime_value("SMTP_PASSWORD"))
-            smtp.send_message(email)
+    sender = runtime_value("EMAIL_FROM", "AgencyOS <onboarding@resend.dev>")
+    host = runtime_value("SMTP_HOST")
+    if not api_key and (not host or runtime_value("CLOUDFLARE_WORKER", "").lower() == "true"):
+        raise HTTPException(status_code=503, detail="Configure Resend before sending from the Cloudflare Worker.")
 
+    claimed = db.claim_outreach_send(message_id)
+    if not claimed:
+        raise HTTPException(status_code=409, detail="This message is already being sent or is no longer eligible.")
+
+    provider_message_id = None
+    try:
+        if api_key:
+            async with httpx.AsyncClient(timeout=20) as client:
+                response = await client.post(
+                    "https://api.resend.com/emails",
+                    headers={
+                        "Authorization": f"Bearer {api_key}",
+                        "Content-Type": "application/json",
+                        "Idempotency-Key": f"agencyos-outreach-{message_id}",
+                    },
+                    json={
+                        "from": sender,
+                        "to": [claimed["recipient"]],
+                        "subject": claimed["subject"],
+                        "text": claimed["body"],
+                    },
+                )
+            response.raise_for_status()
+            provider_message_id = response.json().get("id")
+            if not provider_message_id:
+                raise HTTPException(status_code=502, detail="Email provider returned no message ID.")
+        else:
+            email = EmailMessage()
+            email["From"] = sender
+            email["To"] = claimed["recipient"]
+            email["Subject"] = claimed["subject"]
+            email.set_content(claimed["body"])
+            port = int(runtime_value("SMTP_PORT", "587"))
+            with smtplib.SMTP(host, port, timeout=15) as smtp:
+                if runtime_value("SMTP_USE_TLS", "true").lower() == "true":
+                    smtp.starttls()
+                username = runtime_value("SMTP_USERNAME")
+                if username:
+                    smtp.login(username, runtime_value("SMTP_PASSWORD"))
+                smtp.send_message(email)
+    except HTTPException:
+        db.update("outreach_messages", message_id, {
+            "status": "send_failed",
+            "delivery_error": "The provider response was incomplete. Check the provider dashboard before retrying.",
+        })
+        raise
+    except (httpx.HTTPError, smtplib.SMTPException, OSError, ValueError):
+        db.update("outreach_messages", message_id, {
+            "status": "send_failed",
+            "delivery_error": "The send attempt failed. Check provider activity before retrying.",
+        })
+        raise HTTPException(status_code=502, detail="The email send attempt failed. Check provider activity before retrying.")
+
+    sent_at = utc_now()
     updated = db.update("outreach_messages", message_id, {
         "status": "sent",
-        "sent_at": utc_now(),
+        "sent_at": sent_at,
+        "provider_message_id": provider_message_id,
+        "delivery_status": "sent",
+        "delivery_updated_at": sent_at,
+        "delivery_error": None,
     })
-    log_activity(db, "outreach_sent", f"Sent approved email to {message['recipient']}.", message_id)
+    log_activity(db, "outreach_sent", f"Sent approved email to {claimed['recipient']}.", message_id)
     return updated
+
+
+def verify_resend_signature(
+    body: bytes, event_id: str, timestamp: str, signature: str, secret: str,
+    *, now: int | None = None,
+) -> bool:
+    if not (event_id and timestamp and signature and secret.startswith("whsec_")):
+        return False
+    try:
+        timestamp_value = int(timestamp)
+        encoded_secret = secret.removeprefix("whsec_")
+        secret_bytes = base64.b64decode(encoded_secret + "=" * (-len(encoded_secret) % 4))
+    except (ValueError, TypeError):
+        return False
+    current_time = int(time.time()) if now is None else now
+    if abs(current_time - timestamp_value) > 300:
+        return False
+    signed_content = f"{event_id}.{timestamp}.".encode("utf-8") + body
+    expected = base64.b64encode(hmac.new(secret_bytes, signed_content, "sha256").digest()).decode("ascii")
+    for item in signature.split():
+        version, separator, value = item.partition(",")
+        if separator and version == "v1" and hmac.compare_digest(value, expected):
+            return True
+    return False
+
+
+@app.get("/api/email/health")
+async def email_health(_: str = Depends(require_auth)):
+    api_key = runtime_value("RESEND_API_KEY")
+    sender = runtime_value("EMAIL_FROM")
+    _, sender_address = parseaddr(sender)
+    sender_domain = sender_address.rsplit("@", 1)[-1].lower() if "@" in sender_address else ""
+    base = {
+        "api_key_configured": bool(api_key),
+        "sender_configured": bool(sender),
+        "sender_domain": sender_domain or None,
+        "domain_verified": False,
+    }
+    if not api_key:
+        return {**base, "status": "not_configured", "message": "Add a Resend API key to the Worker secrets."}
+    if not sender_domain:
+        return {**base, "status": "invalid_sender", "message": "Set EMAIL_FROM to a valid sender address."}
+    if sender_domain in {
+        "gmail.com", "googlemail.com", "yahoo.com", "outlook.com", "hotmail.com",
+        "live.com", "icloud.com", "me.com", "aol.com",
+    }:
+        return {
+            **base, "status": "public_mailbox_domain",
+            "message": "Use an address on a domain you control, then verify that domain in Resend.",
+        }
+    try:
+        async with httpx.AsyncClient(timeout=12) as client:
+            response = await client.get(
+                "https://api.resend.com/domains",
+                headers={"Authorization": f"Bearer {api_key}"},
+            )
+        if response.status_code in {401, 403}:
+            return {
+                **base, "status": "permission_limited",
+                "message": "The API key can be used for sending, but cannot inspect domain verification. Check the Resend Domains dashboard.",
+            }
+        response.raise_for_status()
+        domains = response.json().get("data", [])
+        match = next(
+            (item for item in domains if str(item.get("name", "")).lower() == sender_domain),
+            None,
+        )
+        if not match:
+            return {
+                **base, "status": "domain_not_found",
+                "message": "Add this sender domain in Resend and publish its SPF and DKIM DNS records.",
+            }
+        verified = match.get("status") == "verified"
+        return {
+            **base, "domain_verified": verified,
+            "status": "verified" if verified else "domain_pending",
+            "message": "Sender domain is verified." if verified else "Resend still reports this sender domain as unverified.",
+        }
+    except httpx.HTTPError:
+        return {
+            **base, "status": "provider_unavailable",
+            "message": "Could not check Resend right now. Review the Domains page in Resend.",
+        }
+
+
+@app.post("/api/webhooks/resend")
+async def resend_webhook(request: Request, db: Database = Depends(database)):
+    webhook_secret = runtime_value("RESEND_WEBHOOK_SECRET")
+    if not webhook_secret:
+        raise HTTPException(status_code=503, detail="Resend webhook verification is not configured.")
+    body = await request.body()
+    if len(body) > 262144:
+        raise HTTPException(status_code=413, detail="Webhook payload is too large.")
+    event_id = request.headers.get("svix-id", "")
+    timestamp = request.headers.get("svix-timestamp", "")
+    signature = request.headers.get("svix-signature", "")
+    if not verify_resend_signature(body, event_id, timestamp, signature, webhook_secret):
+        raise HTTPException(status_code=401, detail="Invalid webhook signature.")
+    try:
+        payload = json.loads(body)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise HTTPException(status_code=400, detail="Invalid webhook JSON.")
+    event_type = str(payload.get("type", ""))
+    data = payload.get("data") or {}
+    provider_message_id = str(data.get("email_id") or data.get("id") or "")
+    if not event_type.startswith("email.") or not provider_message_id:
+        return {"received": True, "ignored": True}
+    if db.get("email_events", event_id):
+        return {"received": True, "duplicate": True}
+
+    message = db.find_outreach_by_provider_id(provider_message_id)
+    db.insert("email_events", {
+        "id": event_id,
+        "outreach_message_id": message["id"] if message else None,
+        "provider_message_id": provider_message_id,
+        "event_type": event_type,
+        "payload": payload,
+        "received_at": utc_now(),
+    })
+    delivery_state = {
+        "email.sent": "sent",
+        "email.delivery_delayed": "delivery_delayed",
+        "email.delivered": "delivered",
+        "email.opened": "opened",
+        "email.clicked": "clicked",
+        "email.bounced": "bounced",
+        "email.complained": "complained",
+        "email.failed": "failed",
+        "email.suppressed": "suppressed",
+    }.get(event_type)
+    if message and delivery_state:
+        current_state = message.get("delivery_status") or "not_tracked"
+        terminal_states = {"bounced", "complained", "failed", "suppressed"}
+        ranks = {"not_tracked": 0, "sent": 1, "delivery_delayed": 2, "delivered": 3, "opened": 4, "clicked": 5}
+        should_update = current_state not in terminal_states and (
+            delivery_state in terminal_states or ranks.get(delivery_state, 0) >= ranks.get(current_state, 0)
+        )
+        if should_update:
+            changes = {
+                "delivery_status": delivery_state,
+                "delivery_updated_at": utc_now(),
+                "delivery_error": delivery_state if delivery_state in terminal_states else None,
+            }
+            db.update("outreach_messages", message["id"], changes)
+        log_activity(db, "email_delivery_event", f"Email delivery event: {event_type}.", message["id"])
+    return {"received": True, "matched": bool(message)}
 
 
 @app.get("/api/clients")
