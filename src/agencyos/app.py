@@ -1034,6 +1034,11 @@ async def inspect_resend_sender(api_key: str, sender: str) -> dict[str, Any]:
 
 @app.get("/api/email/health")
 async def email_health(_: str = Depends(require_auth)):
+    gmail_present, _, _ = gmail_configuration_state()
+    if gmail_present:
+        return await inspect_gmail_sender(
+            runtime_value("EMAIL_FROM", "AgencyOS <thatkat6ixty@gmail.com>"),
+        )
     return await inspect_resend_sender(
         runtime_value("RESEND_API_KEY"),
         runtime_value("EMAIL_FROM"),
