@@ -118,6 +118,8 @@ For the two new operational secrets, use the GitHub **production Environment** s
 
 The `BACKUP_ENCRYPTION_KEY` is used by GitHub Actions to encrypt backup artifacts. Keep your own copy: without it, the encrypted backup cannot be restored.
 
+**Public-repository warning:** GitHub Actions artifacts can be downloaded by anyone who has read access to the repository. Because this repository is public, treat the encrypted archive and HMAC as publicly downloadable ciphertext. The plaintext and key are not uploaded, and a truly random 256-bit key is essential. For stricter access control, move backup storage to a private repository or private object-storage bucket before keeping sensitive customer data in production.
+
 ### 3. Deploy to Cloudflare
 
 1. Apply the Supabase migration first.
