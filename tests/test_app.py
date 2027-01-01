@@ -394,3 +394,29 @@ def test_outreach_send_claim_is_single_use(monkeypatch, tmp_path) -> None:
     assert first is not None
     assert first["status"] == "sending"
     assert second is None
+
+
+
+def test_resend_send_blocks_public_mailbox_sender(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("AGENCYOS_PASSWORD", "test-password")
+    monkeypatch.setenv("AGENCYOS_USERNAME", "admin")
+    monkeypatch.setenv("AGENCYOS_DB_PATH", str(tmp_path / "agencyos.db"))
+    monkeypatch.setenv("RESEND_API_KEY", "test-send-key")
+    monkeypatch.setenv("EMAIL_FROM", "AgencyOS <agencyos.example@gmail.com>")
+    monkeypatch.delenv("SUPABASE_URL", raising=False)
+    monkeypatch.delenv("SUPABASE_SERVICE_ROLE_KEY", raising=False)
+    auth = ("admin", "test-password")
+
+    with TestClient(app) as client:
+        lead = client.post("/api/leads", auth=auth, json={
+            "name": "Sender Policy Prospect", "email": "prospect@example.test"
+        }).json()
+        draft = client.post("/api/outreach/drafts", auth=auth, params={"lead_id": lead["id"]}).json()
+        approved = client.post(f"/api/outreach/{draft['id']}/approve", auth=auth)
+        assert approved.status_code == 200
+        blocked = client.post(f"/api/outreach/{draft['id']}/send", auth=auth)
+        current = Database().get("outreach_messages", draft["id"])
+
+    assert blocked.status_code == 503
+    assert "domain you control" in blocked.json()["detail"]
+    assert current["status"] == "approved"
