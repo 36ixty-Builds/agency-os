@@ -114,3 +114,45 @@ def test_srs_generator_returns_markdown(monkeypatch) -> None:
         })
     assert response.status_code == 200
     assert "# Software Requirements Specification" in response.json()["markdown"]
+
+
+
+def test_support_ticket_create_and_list(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("AGENCYOS_PASSWORD", "test-password")
+    monkeypatch.setenv("AGENCYOS_USERNAME", "admin")
+    monkeypatch.setenv("AGENCYOS_DB_PATH", str(tmp_path / "agencyos.db"))
+    monkeypatch.delenv("SUPABASE_URL", raising=False)
+    monkeypatch.delenv("SUPABASE_SERVICE_ROLE_KEY", raising=False)
+    auth = ("admin", "test-password")
+    with TestClient(app) as client:
+        created_client = client.post("/api/clients", auth=auth, json={"name": "Support Customer"})
+        assert created_client.status_code == 201
+        client_id = created_client.json()["id"]
+
+        created_ticket = client.post("/api/tickets", auth=auth, json={
+            "client_id": client_id,
+            "title": "Website contact form is not working",
+            "body": "The contact form fails to submit on mobile.",
+            "priority": "high",
+        })
+        assert created_ticket.status_code == 201
+        ticket = created_ticket.json()
+        assert ticket["client_id"] == client_id
+        assert ticket["status"] == "open"
+        assert ticket["priority"] == "high"
+
+        listed = client.get("/api/tickets", auth=auth)
+        assert listed.status_code == 200
+        assert any(item["id"] == ticket["id"] for item in listed.json())
+
+
+def test_sidebar_items_have_matching_views(monkeypatch) -> None:
+    monkeypatch.setenv("AGENCYOS_PASSWORD", "test-password")
+    monkeypatch.setenv("AGENCYOS_USERNAME", "admin")
+    with TestClient(app) as client:
+        response = client.get("/", auth=("admin", "test-password"))
+    assert response.status_code == 200
+    page = response.text
+    for view in ("overview", "leads", "clients", "projects", "proposals", "outreach", "srs", "tickets"):
+        assert f'data-view="{view}"' in page
+        assert f'id="view-{view}"' in page
