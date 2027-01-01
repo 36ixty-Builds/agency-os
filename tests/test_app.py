@@ -447,6 +447,9 @@ def test_sending_only_resend_key_uses_explicit_domain_approval(monkeypatch, tmp_
                 raise httpx.HTTPStatusError("provider error", request=None, response=None)
 
     class FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
         async def __aenter__(self):
             return self
 
