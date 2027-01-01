@@ -818,11 +818,13 @@ async def email_health(_: str = Depends(require_auth)):
     sender = runtime_value("EMAIL_FROM")
     _, sender_address = parseaddr(sender)
     sender_domain = sender_address.rsplit("@", 1)[-1].lower() if "@" in sender_address else ""
+    webhook_configured = bool(runtime_value("RESEND_WEBHOOK_SECRET"))
     base = {
         "api_key_configured": bool(api_key),
         "sender_configured": bool(sender),
         "sender_domain": sender_domain or None,
         "domain_verified": False,
+        "webhook_configured": webhook_configured,
     }
     if not api_key:
         return {**base, "status": "not_configured", "message": "Add a Resend API key to the Worker secrets."}
@@ -862,7 +864,10 @@ async def email_health(_: str = Depends(require_auth)):
         return {
             **base, "domain_verified": verified,
             "status": "verified" if verified else "domain_pending",
-            "message": "Sender domain is verified." if verified else "Resend still reports this sender domain as unverified.",
+            "message": (
+                ("Sender domain is verified." if verified else "Resend still reports this sender domain as unverified.")
+                + (" Delivery webhook is configured." if webhook_configured else " Delivery webhook is not configured yet.")
+            ),
         }
     except httpx.HTTPError:
         return {
