@@ -662,6 +662,39 @@ def approve_outreach(message_id: str, _: str = Depends(require_auth),
     return updated
 
 
+DELIVERY_STATES = {
+    "email.sent": "sent",
+    "email.delivery_delayed": "delivery_delayed",
+    "email.delivered": "delivered",
+    "email.opened": "opened",
+    "email.clicked": "clicked",
+    "email.bounced": "bounced",
+    "email.complained": "complained",
+    "email.failed": "failed",
+    "email.suppressed": "suppressed",
+}
+
+
+def apply_delivery_status(db: Database, message_id: str, delivery_state: str) -> None:
+    message = db.get("outreach_messages", message_id)
+    if not message:
+        return
+    current_state = message.get("delivery_status") or "not_tracked"
+    terminal_states = {"bounced", "complained", "failed", "suppressed"}
+    ranks = {"not_tracked": 0, "sent": 1, "delivery_delayed": 2, "delivered": 3, "opened": 4, "clicked": 5}
+    should_update = current_state not in terminal_states and (
+        delivery_state in terminal_states or ranks.get(delivery_state, 0) >= ranks.get(current_state, 0)
+    )
+    if should_update:
+        db.update(
+            "outreach_messages", message_id,
+            {
+                "delivery_status": delivery_state,
+                "delivery_updated_at": utc_now(),
+                "delivery_error": delivery_state if delivery_state in terminal_states else None,
+            },
+        )
+
 @app.post("/api/outreach/{message_id}/send")
 async def send_outreach(message_id: str, _: str = Depends(require_auth),
                         db: Database = Depends(database)):
@@ -741,8 +774,18 @@ async def send_outreach(message_id: str, _: str = Depends(require_auth),
         "delivery_updated_at": sent_at,
         "delivery_error": None,
     })
+    if provider_message_id:
+        # A provider webhook can beat the send-response write. Reconcile any event that
+        # arrived before the provider ID was saved so the delivery state is not lost.
+        pending_events = db.list("email_events", limit=250, query=provider_message_id)
+        for event in reversed(pending_events):
+            if event.get("outreach_message_id") != message_id:
+                db.update("email_events", event["id"], {"outreach_message_id": message_id})
+            delivery_state = DELIVERY_STATES.get(event.get("event_type", ""))
+            if delivery_state:
+                apply_delivery_status(db, message_id, delivery_state)
     log_activity(db, "outreach_sent", f"Sent approved email to {claimed['recipient']}.", message_id)
-    return updated
+    return db.get("outreach_messages", message_id) or updated
 
 
 def verify_resend_signature(
@@ -862,31 +905,9 @@ async def resend_webhook(request: Request, db: Database = Depends(database)):
         "payload": payload,
         "received_at": utc_now(),
     })
-    delivery_state = {
-        "email.sent": "sent",
-        "email.delivery_delayed": "delivery_delayed",
-        "email.delivered": "delivered",
-        "email.opened": "opened",
-        "email.clicked": "clicked",
-        "email.bounced": "bounced",
-        "email.complained": "complained",
-        "email.failed": "failed",
-        "email.suppressed": "suppressed",
-    }.get(event_type)
+    delivery_state = DELIVERY_STATES.get(event_type)
     if message and delivery_state:
-        current_state = message.get("delivery_status") or "not_tracked"
-        terminal_states = {"bounced", "complained", "failed", "suppressed"}
-        ranks = {"not_tracked": 0, "sent": 1, "delivery_delayed": 2, "delivered": 3, "opened": 4, "clicked": 5}
-        should_update = current_state not in terminal_states and (
-            delivery_state in terminal_states or ranks.get(delivery_state, 0) >= ranks.get(current_state, 0)
-        )
-        if should_update:
-            changes = {
-                "delivery_status": delivery_state,
-                "delivery_updated_at": utc_now(),
-                "delivery_error": delivery_state if delivery_state in terminal_states else None,
-            }
-            db.update("outreach_messages", message["id"], changes)
+        apply_delivery_status(db, message["id"], delivery_state)
         log_activity(db, "email_delivery_event", f"Email delivery event: {event_type}.", message["id"])
     return {"received": True, "matched": bool(message)}
 
