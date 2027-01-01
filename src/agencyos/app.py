@@ -8,7 +8,7 @@ import smtplib
 from datetime import UTC, datetime, timedelta
 from email.message import EmailMessage
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlparse
 
 import httpx
@@ -114,6 +114,58 @@ class ProposalCreate(BaseModel):
     scope: str = Field(default="", max_length=12000)
     content: str = Field(default="", max_length=20000)
 
+
+class UpdateBase(BaseModel):
+    model_config = {"extra": "forbid"}
+
+class LeadUpdate(UpdateBase):
+    name: str | None = Field(default=None, min_length=1, max_length=180)
+    company: str | None = Field(default=None, max_length=180)
+    website: str | None = Field(default=None, max_length=500)
+    email: str | None = Field(default=None, max_length=254)
+    phone: str | None = Field(default=None, max_length=80)
+    address: str | None = Field(default=None, max_length=300)
+    city: str | None = Field(default=None, max_length=120)
+    country: str | None = Field(default=None, max_length=120)
+    category: str | None = Field(default=None, max_length=120)
+    notes: str | None = Field(default=None, max_length=4000)
+    website_status: Literal["UNKNOWN", "NO_WEBSITE", "BROKEN", "WEAK", "OK"] | None = None
+
+class ClientUpdate(UpdateBase):
+    name: str | None = Field(default=None, min_length=1, max_length=180)
+    company: str | None = None
+    email: str | None = None
+    phone: str | None = None
+    status: Literal["prospect", "active", "inactive", "former"] | None = None
+    notes: str | None = None
+
+class ProjectUpdate(UpdateBase):
+    name: str | None = Field(default=None, min_length=1, max_length=180)
+    client_id: str | None = None
+    description: str | None = None
+    status: Literal["discovery", "planning", "in_progress", "on_hold", "completed", "cancelled"] | None = None
+    due_date: str | None = None
+
+class ProposalUpdate(UpdateBase):
+    title: str | None = Field(default=None, min_length=1, max_length=180)
+    client_id: str | None = None
+    amount_cents: int | None = Field(default=None, ge=0)
+    currency: str | None = Field(default=None, min_length=3, max_length=3)
+    scope: str | None = Field(default=None, max_length=12000)
+    content: str | None = Field(default=None, max_length=20000)
+    status: Literal["draft", "sent", "accepted", "rejected"] | None = None
+
+class OutreachUpdate(UpdateBase):
+    subject: str | None = Field(default=None, min_length=1, max_length=500)
+    recipient: str | None = Field(default=None, max_length=254)
+    body: str | None = Field(default=None, min_length=1, max_length=20000)
+
+class TicketUpdate(UpdateBase):
+    client_id: str | None = None
+    title: str | None = Field(default=None, min_length=1, max_length=180)
+    body: str | None = Field(default=None, max_length=10000)
+    status: Literal["open", "in_progress", "resolved", "closed"] | None = None
+    priority: Literal["low", "normal", "high", "urgent"] | None = None
 
 class SRSRequest(BaseModel):
     project_name: str = Field(min_length=1, max_length=180)
