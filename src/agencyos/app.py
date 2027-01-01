@@ -413,6 +413,17 @@ def update_managed_record(
 ) -> dict[str, Any]:
     if not changes:
         raise HTTPException(status_code=400, detail="Provide at least one field to update.")
+    non_nullable = {
+        "leads": {"name", "website_status"},
+        "clients": {"name", "status"},
+        "projects": {"name", "status"},
+        "proposals": {"title", "amount_cents", "currency", "status", "scope", "content"},
+        "outreach_messages": {"subject", "body", "channel", "status"},
+        "support_tickets": {"title", "body", "status", "priority"},
+    }
+    for field in non_nullable.get(table, set()):
+        if field in changes and changes[field] is None:
+            raise HTTPException(status_code=422, detail=f"{field.replace('_', ' ').title()} cannot be empty.")
     for field in required_fields:
         if field in changes and changes[field] is None:
             raise HTTPException(status_code=422, detail=f"{field.replace('_', ' ').title()} cannot be empty.")
@@ -445,6 +456,21 @@ def set_record_archived(db: Database, table: str, record_id: str, archived: bool
     if bool(record.get("archived_at")) == archived:
         state = "already archived" if archived else "already active"
         raise HTTPException(status_code=409, detail=f"Record is {state}.")
+    if archived and table == "clients":
+        references = (
+            ("projects", "client_id"),
+            ("proposals", "client_id"),
+            ("support_tickets", "client_id"),
+        )
+        for dependent_table, field in references:
+            linked = [item for item in db.list(dependent_table, limit=250) if item.get(field) == record_id]
+            if linked:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Archive or reassign this client's projects, proposals and support tickets first.",
+                )
+    if archived and table == "outreach_messages" and record.get("status") != "pending_review":
+        raise HTTPException(status_code=409, detail="Only unsent drafts awaiting review can be archived.")
     updated = db.update(table, record_id, {"archived_at": utc_now() if archived else None})
     if not updated:
         raise HTTPException(status_code=404, detail="Record not found.")
@@ -596,8 +622,8 @@ def approve_outreach(message_id: str, _: str = Depends(require_auth),
     message = db.get("outreach_messages", message_id)
     if not message:
         raise HTTPException(status_code=404, detail="Outreach message not found.")
-    if message["status"] != "pending_review":
-        raise HTTPException(status_code=409, detail="Only drafts awaiting review can be approved.")
+    if message["status"] != "pending_review" or message.get("archived_at"):
+        raise HTTPException(status_code=409, detail="Only active drafts awaiting review can be approved.")
     updated = db.update("outreach_messages", message_id, {"status": "approved"})
     log_activity(db, "outreach_approved", "Approved an outreach message.", message_id)
     return updated
@@ -609,8 +635,8 @@ async def send_outreach(message_id: str, _: str = Depends(require_auth),
     message = db.get("outreach_messages", message_id)
     if not message:
         raise HTTPException(status_code=404, detail="Outreach message not found.")
-    if message["status"] != "approved":
-        raise HTTPException(status_code=409, detail="Message must be approved before sending.")
+    if message["status"] != "approved" or message.get("archived_at"):
+        raise HTTPException(status_code=409, detail="Only active, approved messages can be sent.")
     if not message.get("recipient"):
         raise HTTPException(status_code=422, detail="The lead has no email address.")
 
@@ -712,8 +738,10 @@ def restore_project(project_id: str, _: str = Depends(require_auth), db: Databas
 
 @app.post("/api/projects", status_code=201)
 def create_project(payload: ProjectCreate, _: str = Depends(require_auth), db: Database = Depends(database)):
-    if payload.client_id and not db.get("clients", payload.client_id):
-        raise HTTPException(status_code=404, detail="Client not found.")
+    if payload.client_id:
+        client = db.get("clients", payload.client_id)
+        if not client or client.get("archived_at"):
+            raise HTTPException(status_code=404, detail="Active client not found.")
     saved = db.insert("projects", payload.model_dump())
     log_activity(db, "project_created", f"Created project: {saved['name']}", saved["id"])
     return saved
@@ -748,8 +776,10 @@ def restore_proposal(proposal_id: str, _: str = Depends(require_auth), db: Datab
 @app.post("/api/proposals", status_code=201)
 def create_proposal(payload: ProposalCreate, _: str = Depends(require_auth),
                     db: Database = Depends(database)):
-    if payload.client_id and not db.get("clients", payload.client_id):
-        raise HTTPException(status_code=404, detail="Client not found.")
+    if payload.client_id:
+        client = db.get("clients", payload.client_id)
+        if not client or client.get("archived_at"):
+            raise HTTPException(status_code=404, detail="Active client not found.")
     saved = db.insert("proposals", payload.model_dump())
     log_activity(db, "proposal_created", f"Created proposal: {saved['title']}", saved["id"])
     return saved
@@ -793,8 +823,10 @@ def restore_ticket(ticket_id: str, _: str = Depends(require_auth), db: Database 
 @app.post("/api/tickets", status_code=201)
 def create_ticket(payload: TicketCreate, _: str = Depends(require_auth),
                   db: Database = Depends(database)):
-    if payload.client_id and not db.get("clients", payload.client_id):
-        raise HTTPException(status_code=404, detail="Client not found.")
+    if payload.client_id:
+        client = db.get("clients", payload.client_id)
+        if not client or client.get("archived_at"):
+            raise HTTPException(status_code=404, detail="Active client not found.")
     saved = db.insert("support_tickets", payload.model_dump())
     log_activity(db, "ticket_created", f"Created support ticket: {saved['title']}", saved["id"])
     return saved
