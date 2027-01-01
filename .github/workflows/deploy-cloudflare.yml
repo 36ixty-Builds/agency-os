@@ -37,6 +37,9 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           AGENCYOS_USERNAME: ${{ secrets.AGENCYOS_USERNAME }}
           AGENCYOS_PASSWORD: ${{ secrets.AGENCYOS_PASSWORD }}
+          GMAIL_CLIENT_ID: ${{ secrets.GMAIL_CLIENT_ID }}
+          GMAIL_CLIENT_SECRET: ${{ secrets.GMAIL_CLIENT_SECRET }}
+          GMAIL_REFRESH_TOKEN: ${{ secrets.GMAIL_REFRESH_TOKEN }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           RESEND_WEBHOOK_SECRET: ${{ secrets.RESEND_WEBHOOK_SECRET }}
           RESEND_VERIFIED_DOMAIN: ${{ secrets.RESEND_VERIFIED_DOMAIN }}
@@ -59,7 +62,7 @@ jobs:
               sys.exit(1)
 
           payload = {name: os.environ[name] for name in required}
-          for name in ("RESEND_API_KEY", "RESEND_WEBHOOK_SECRET", "RESEND_VERIFIED_DOMAIN", "EMAIL_FROM"):
+          for name in ("GMAIL_CLIENT_ID", "GMAIL_CLIENT_SECRET", "GMAIL_REFRESH_TOKEN", "RESEND_API_KEY", "RESEND_WEBHOOK_SECRET", "RESEND_VERIFIED_DOMAIN", "EMAIL_FROM"):
               if os.environ.get(name):
                   payload[name] = os.environ[name]
 
