@@ -713,7 +713,7 @@ async def send_outreach(message_id: str, _: str = Depends(require_auth),
         raise HTTPException(status_code=503, detail="Configure Resend before sending from the Cloudflare Worker.")
     if api_key:
         sender_health = await inspect_resend_sender(api_key, sender)
-        if sender_health["status"] != "verified":
+        if sender_health["status"] not in {"verified", "verified_by_configuration"}:
             raise HTTPException(
                 status_code=503,
                 detail="Email sender is not ready: " + sender_health["message"],
@@ -849,9 +849,24 @@ async def inspect_resend_sender(api_key: str, sender: str) -> dict[str, Any]:
                 headers={"Authorization": f"Bearer {api_key}"},
             )
         if response.status_code in {401, 403}:
+            configured_domain = runtime_value("RESEND_VERIFIED_DOMAIN").strip().lower()
+            if configured_domain == sender_domain:
+                return {
+                    **base,
+                    "domain_verified": True,
+                    "status": "verified_by_configuration",
+                    "message": (
+                        "Sender domain is approved in AgencyOS configuration. "
+                        "Keep the Resend sending-only key restricted to this exact domain."
+                        + (" Delivery webhook is configured." if webhook_configured else " Delivery webhook is not configured yet.")
+                    ),
+                }
             return {
                 **base, "status": "permission_limited",
-                "message": "The API key cannot inspect domain verification. Use a key with domain-read and email-send permissions, then check Resend Domains.",
+                "message": (
+                    "The Resend key cannot read domain status. Verify the domain in Resend, "
+                    "restrict the sending-only key to it, and set RESEND_VERIFIED_DOMAIN to the exact domain."
+                ),
             }
         response.raise_for_status()
         domains = response.json().get("data", [])
