@@ -41,11 +41,11 @@ jobs:
           set -euo pipefail
           title="Workflow failure: ${FAILED_WORKFLOW}"
           body=$(printf '%s\n' \
-            "The **${FAILED_WORKFLOW}** workflow failed on \\`main\\`." \
+            "The **${FAILED_WORKFLOW}** workflow failed on \`main\`." \
             "" \
             "- Run: ${FAILED_RUN_URL}" \
-            "- Commit: \\`${FAILED_SHA}\\`" \
-            "- Branch: \\`${FAILED_BRANCH}\\`" \
+            "- Commit: \`${FAILED_SHA}\`" \
+            "- Branch: \`${FAILED_BRANCH}\`" \
             "- Completed: ${FAILED_AT}" \
             "" \
             "Inspect the run, remediate, and close this issue once recovery is verified.")
