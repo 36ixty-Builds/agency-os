@@ -12,6 +12,7 @@ build/
 .env
 .env.*
 !.env.example
+.agencyos-secrets.json
 data/
 *.db
 *.sqlite

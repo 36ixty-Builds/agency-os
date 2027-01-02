@@ -1,0 +1,109 @@
+name: AgencyOS reliability monitor
+
+on:
+  workflow_run:
+    workflows:
+      - CI
+      - Deploy AgencyOS to Cloudflare
+      - AgencyOS encrypted Supabase backup
+    types: [completed]
+    branches: [main]
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agencyos-reliability-monitor
+  cancel-in-progress: false
+
+jobs:
+  report-workflow-failure:
+    if: github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    steps:
+      - name: Create or update failure issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          FAILED_WORKFLOW: ${{ github.event.workflow_run.name }}
+          FAILED_RUN_URL: ${{ github.event.workflow_run.html_url }}
+          FAILED_SHA: ${{ github.event.workflow_run.head_sha }}
+          FAILED_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          FAILED_AT: ${{ github.event.workflow_run.updated_at }}
+        run: |
+          set -euo pipefail
+          title="Workflow failure: ${FAILED_WORKFLOW}"
+          body=$(printf '%s\n' \
+            "The **${FAILED_WORKFLOW}** workflow failed on \\`main\\`." \
+            "" \
+            "- Run: ${FAILED_RUN_URL}" \
+            "- Commit: \\`${FAILED_SHA}\\`" \
+            "- Branch: \\`${FAILED_BRANCH}\\`" \
+            "- Completed: ${FAILED_AT}" \
+            "" \
+            "Inspect the run, remediate, and close this issue once recovery is verified.")
+          existing=$(gh issue list --state open --limit 100 --json number,title \
+            | jq -r --arg title "$title" '.[] | select(.title == $title) | .number' \
+            | head -n 1)
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body "$body"
+          else
+            gh issue create --title "$title" --body "$body"
+          fi
+
+  check-backup-freshness-and-main-ci:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    steps:
+      - name: Check latest successful backup and main CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          problems=()
+          backup_json=$(gh api "repos/${GH_REPO}/actions/workflows/backup-supabase.yml/runs?status=success&per_page=1")
+          if [ "$(jq '.workflow_runs | length' <<<"$backup_json")" -eq 0 ]; then
+            problems+=("No successful encrypted backup run was found.")
+          else
+            backup_created=$(jq -r '.workflow_runs[0].created_at' <<<"$backup_json")
+            backup_url=$(jq -r '.workflow_runs[0].html_url' <<<"$backup_json")
+            backup_age=$(( $(date -u +%s) - $(date -u -d "$backup_created" +%s) ))
+            if [ "$backup_age" -gt 108000 ]; then
+              problems+=("Latest successful backup is ${backup_age} seconds old, exceeding the 30-hour freshness limit. Run: ${backup_url}")
+            fi
+          fi
+          main_sha=$(gh api "repos/${GH_REPO}/commits/main" --jq .sha)
+          ci_json=$(gh api "repos/${GH_REPO}/actions/workflows/ci.yml/runs?event=push&status=success&head_sha=${main_sha}&per_page=1")
+          if [ "$(jq '.workflow_runs | length' <<<"$ci_json")" -eq 0 ]; then
+            problems+=("No successful push CI run was found for current main commit ${main_sha}.")
+          fi
+          if [ "${#problems[@]}" -eq 0 ]; then
+            echo "Backup freshness and main CI checks are healthy."
+            exit 0
+          fi
+          title="AgencyOS reliability watchdog"
+          body=$(printf '%s\n\n' \
+            "The scheduled reliability watchdog found problems:" \
+            "$(printf -- '- %s\n' "${problems[@]}")" \
+            "" \
+            "Checked: $(date -u +%FT%TZ)")
+          existing=$(gh issue list --state open --limit 100 --json number,title | jq -r --arg title "$title" '.[] | select(.title == $title) | .number' | head -n 1)
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body "$body"
+          else
+            gh issue create --title "$title" --body "$body"
+          fi
+          printf '%s\n' "$body"
+          exit 1
